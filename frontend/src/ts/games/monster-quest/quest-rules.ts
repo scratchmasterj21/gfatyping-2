@@ -190,10 +190,10 @@ export const CLASS_INFO: Record<HeroClass, ClassInfo> = {
     atk: 13,
     speed: 10,
     skill: "Sneak Attack",
-    skillEmoji: "💨",
+    skillEmoji: "🗡️",
     skillTarget: "monster",
     blurb: "Sneaky hits and grabs gold",
-    tip: "Double damage on a monster that just attacked someone else. +3 gold.",
+    tip: "Extra strong on a monster that just hit a friend. Grabs 3 gold too.",
   },
   ranger: {
     name: "Ranger",
@@ -1114,7 +1114,7 @@ export const ULTIMATES: Record<UltimateId, UltimateInfo> = {
   },
   holy: {
     name: "Holy Light",
-    emoji: "🌟",
+    emoji: "🔆",
     cls: "healer",
     aim: "monster",
     blurb: "Extra strong on ghosts and skeletons",
@@ -1142,14 +1142,14 @@ export const ULTIMATES: Record<UltimateId, UltimateInfo> = {
   },
   aura: {
     name: "Holy Aura",
-    emoji: "🌟",
+    emoji: "😇",
     cls: "paladin",
     aim: "allAllies",
     blurb: "Heals everyone a bit and the whole team defends",
   },
   vanish: {
     name: "Vanish",
-    emoji: "💨",
+    emoji: "🌫️",
     cls: "rogue",
     aim: "self",
     blurb: "Disappear: monsters can't hit you, next move is a critical",
@@ -1219,7 +1219,7 @@ export const ULTIMATES: Record<UltimateId, UltimateInfo> = {
   },
   meteor: {
     name: "Meteor",
-    emoji: "☄️",
+    emoji: "🌠",
     cls: "sorcerer",
     aim: "allMonsters",
     blurb: "A fiery rock falls on every monster",
@@ -1268,7 +1268,7 @@ export const ULTIMATES: Record<UltimateId, UltimateInfo> = {
   },
   grove: {
     name: "Blooming Grove",
-    emoji: "🌸",
+    emoji: "🌷",
     cls: "druid",
     aim: "allAllies",
     blurb: "Flowers heal the whole team and cure poison",
@@ -1282,7 +1282,7 @@ export const ULTIMATES: Record<UltimateId, UltimateInfo> = {
   },
   packhunt: {
     name: "Pack Hunt",
-    emoji: "🐺",
+    emoji: "🐾",
     cls: "hunter",
     aim: "allMonsters",
     blurb: "Arrows on every monster, and marks them all",
@@ -1296,7 +1296,7 @@ export const ULTIMATES: Record<UltimateId, UltimateInfo> = {
   },
   ancestors: {
     name: "Ancestors' Call",
-    emoji: "🪶",
+    emoji: "💫",
     cls: "shaman",
     aim: "allAllies",
     blurb: "Wakes up every fallen friend and heals the team",
@@ -1310,7 +1310,7 @@ export const ULTIMATES: Record<UltimateId, UltimateInfo> = {
   },
   spearsweep: {
     name: "Spear Sweep",
-    emoji: "🔱",
+    emoji: "🌊",
     cls: "lancer",
     aim: "allMonsters",
     blurb: "One wide sweep hits every monster",
@@ -1338,21 +1338,21 @@ export const ULTIMATES: Record<UltimateId, UltimateInfo> = {
   },
   megabomb: {
     name: "Mega Bomb",
-    emoji: "💥",
+    emoji: "🧨",
     cls: "engineer",
     aim: "allMonsters",
     blurb: "A huge boom on every monster",
   },
   sanctuary: {
     name: "Sanctuary",
-    emoji: "🛡️",
+    emoji: "💠",
     cls: "cleric",
     aim: "allAllies",
     blurb: "A glowing shield on the whole team",
   },
   purify: {
     name: "Purify",
-    emoji: "✨",
+    emoji: "💧",
     cls: "cleric",
     aim: "allAllies",
     blurb: "Heals everyone and pulls every monster out of hiding",
@@ -2685,7 +2685,7 @@ function applyHero(
       move: info.skill,
       emoji: info.skillEmoji,
       hits: alive(s.monsters).map((m) =>
-        hitMonster(m, info.atk * 1.15 * focus * boost, "arrow", true),
+        hitMonster(m, info.atk * 1.65 * focus * boost, "arrow", true),
       ),
       ...combo,
     });
@@ -2740,12 +2740,7 @@ function applyHero(
       move: info.skill,
       emoji: info.skillEmoji,
       hits: order.map((m, i) =>
-        hitMonster(
-          m,
-          info.atk * 1.35 * 0.8 ** i * focus * boost,
-          "magic",
-          true,
-        ),
+        hitMonster(m, info.atk * 1.5 * 0.8 ** i * focus * boost, "magic", true),
       ),
       ...combo,
     });
@@ -2787,7 +2782,7 @@ function applyHero(
       hits: alive(s.monsters).map((m) =>
         hitMonster(
           m,
-          info.atk * 0.7 * rage(hero) * focus * boost,
+          info.atk * 0.55 * rage(hero) * focus * boost,
           "melee",
           true,
         ),
@@ -2864,7 +2859,7 @@ function applyHero(
       hits:
         m === undefined
           ? []
-          : [hitMonster(m, info.atk * 1.2 * (crit ? 1.6 : 1) * boost)],
+          : [hitMonster(m, info.atk * 1.4 * (crit ? 1.6 : 1) * boost)],
       note: crit ? "lightning fast!" : "ready to strike back",
       ...combo,
     });
@@ -2877,7 +2872,7 @@ function applyHero(
       move: info.skill,
       emoji: info.skillEmoji,
       hits: alive(s.monsters).map((m) =>
-        hitMonster(m, info.atk * 1.15 * focus * boost, "fire", true),
+        hitMonster(m, info.atk * 1.5 * focus * boost, "fire", true),
       ),
       ...combo,
     });
@@ -2918,7 +2913,7 @@ function applyHero(
       actor: heroId(hero.slot),
       move: info.skill,
       emoji: info.skillEmoji,
-      hits: m === undefined ? [] : [hitMonster(m, info.atk * 1.7 * boost)],
+      hits: m === undefined ? [] : [hitMonster(m, info.atk * 2.1 * boost)],
       ...combo,
     });
   } else if (hero.cls === "mage") {
@@ -2928,7 +2923,7 @@ function applyHero(
       move: info.skill,
       emoji: info.skillEmoji,
       hits: alive(s.monsters).map((m) =>
-        hitMonster(m, info.atk * 1.05 * boost, "fire", true),
+        hitMonster(m, info.atk * 1.15 * boost, "fire", true),
       ),
       ...combo,
     });
@@ -2944,12 +2939,29 @@ function applyHero(
     stats.healed += amount;
     target.poison = 0;
     target.sleep = 0;
+    // a player's healer also splashes a little on the rest of the team
+    // (not computer helpers: they're in most parties)
+    const splash: HitResult[] = [];
+    for (const h of hero.uid === null ? [] : s.heroes) {
+      if (h === target || h.hp <= 0) continue;
+      const bit = Math.min(
+        h.maxHp - h.hp,
+        Math.round(HEAL_SPLASH * healBoost * boost),
+      );
+      if (bit <= 0) continue;
+      h.hp += bit;
+      stats.healed += bit;
+      splash.push({ id: heroId(h.slot), amount: bit, heal: true });
+    }
     s.events.push({
       type: "action",
       actor: heroId(hero.slot),
       move: revive ? "Wake Up" : info.skill,
       emoji: revive ? "✨" : info.skillEmoji,
-      hits: [{ id: heroId(target.slot), amount, heal: true, revive }],
+      hits: [
+        { id: heroId(target.slot), amount, heal: true, revive },
+        ...splash,
+      ],
       ...combo,
     });
   } else {
@@ -2980,8 +2992,11 @@ function applyHero(
   }
 }
 
-/** Berserker: up to 1.6x damage as their HP drops. */
-const rage = (h: HeroState): number => 1 + 0.6 * (1 - h.hp / h.maxHp);
+/** Berserker: up to 1.5x damage as their HP drops. */
+/** Healer: everyone else heals this much too. */
+const HEAL_SPLASH = 10;
+
+const rage = (h: HeroState): number => 1 + 0.5 * (1 - h.hp / h.maxHp);
 
 /** The shaman's totem heals the team after the shaman's move. */
 function totemPulse(s: QuestState, hero: HeroState): void {
@@ -3019,7 +3034,7 @@ function spiritPounce(s: QuestState, hero: HeroState, rng: () => number): void {
   const turret = hero.cls === "engineer";
   const base =
     CLASS_INFO[hero.cls].atk *
-    1.1 *
+    1.35 *
     (hero.level > 1 ? LEVEL_BOOST : 1) *
     s.strength;
   const amount = Math.min(m.hp, scaled(base, 1, rng));
