@@ -18,6 +18,8 @@ export type GameLevel = {
   byTeacher: () => boolean;
   /** lesson group finished (staff: always) */
   groupDone: (groupId: string) => boolean;
+  /** one lesson finished (staff: always) */
+  lessonDone: (lessonId: string) => boolean;
   /** Easy/Medium/Hard words: only your level */
   wordsLock: (option: { label: string }) => string | undefined;
   /** game speed: your level or faster */
@@ -70,6 +72,7 @@ export function useGameLevel(enabled: () => boolean): GameLevel {
     level,
     byTeacher: () => teacher() !== undefined,
     groupDone,
+    lessonDone: (id) => staff() || lessonDone(id),
     wordsLock: (o) =>
       staff()
         ? undefined

@@ -32,6 +32,7 @@ import {
   buyQuestHero,
   canPlayHero,
   getQuestHeroState,
+  QuestHeroState,
   ownsFullSet,
   QUEST_HERO_PRICE,
   QUEST_HEROES_KEY,
@@ -62,6 +63,12 @@ export type QuestHeroes = {
   levelByTeacher: () => boolean;
   /** lessons + teacher settings loaded (staff / signed out: always) */
   levelReady: () => boolean;
+  /** one lesson finished (staff: always) - opens map stages */
+  lessonDone: (lessonId: string) => boolean;
+  /** Adventure Map best stars per stage */
+  mapStars: () => Record<string, number>;
+  /** after a stage claim: the server's saved stars */
+  setMapStars: (stars: Record<string, number>) => void;
 };
 
 /** Owned heroes, coins, lesson unlocks and the teacher switch (all cached). */
@@ -71,7 +78,9 @@ export function useQuestHeroes(enabled: () => boolean): QuestHeroes {
     queryKey: [QUEST_HEROES_KEY, getUserId()],
     queryFn: async () => {
       const uid = getUserId();
-      return uid === null ? { coins: 0, owned: [] } : getQuestHeroState(uid);
+      return uid === null
+        ? { coins: 0, owned: [], mapStars: {} }
+        : getQuestHeroState(uid);
     },
     enabled: enabled() && isAuthenticated(),
     staleTime: 5 * 60 * 1000,
@@ -106,6 +115,16 @@ export function useQuestHeroes(enabled: () => boolean): QuestHeroes {
     level: lv.level,
     levelByTeacher: lv.byTeacher,
     levelReady: lv.ready,
+    lessonDone: lv.lessonDone,
+    mapStars: () => heroQuery.data?.mapStars ?? {},
+    setMapStars: (stars) =>
+      queryClient.setQueryData<QuestHeroState>(
+        [QUEST_HEROES_KEY, getUserId()],
+        (old) =>
+          old === undefined
+            ? old
+            : { ...old, mapStars: { ...old.mapStars, ...stars } },
+      ),
     buy: (itemId, label) => {
       void guardedBuy(itemId, async () => {
         const r = await buyQuestHero(itemId);

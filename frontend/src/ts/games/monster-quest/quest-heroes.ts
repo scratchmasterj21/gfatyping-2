@@ -28,6 +28,8 @@ export type QuestHeroState = {
   coins: number;
   /** bought heroes */
   owned: HeroClass[];
+  /** Adventure Map: stage id -> best stars (1-3) */
+  mapStars: Record<string, number>;
 };
 
 const BOUGHT: HeroClass[] = HERO_SETS.flatMap((s) => s.heroes);
@@ -36,9 +38,15 @@ export function questHeroStateFromDoc(
   data: Record<string, unknown> | undefined,
 ): QuestHeroState {
   const raw = (data?.["ownedQuestHeroes"] ?? {}) as Record<string, unknown>;
+  const rawStars = (data?.["questMapStars"] ?? {}) as Record<string, unknown>;
+  const mapStars: Record<string, number> = {};
+  for (const [k, v] of Object.entries(rawStars)) {
+    if (typeof v === "number") mapStars[k] = v;
+  }
   return {
     coins: (data?.["coins"] as number | undefined) ?? 0,
     owned: BOUGHT.filter((h) => raw[h] === true),
+    mapStars,
   };
 }
 
@@ -94,6 +102,31 @@ export async function buyQuestHero(
   } catch (e) {
     console.error("Failed to buy a quest hero:", e);
     return { ok: false, reason: "Something went wrong" };
+  }
+}
+
+/**
+ * Adventure Map stage result: saves the best stars and pays a chest on the
+ * first clear / first 3 stars (checked server-side against lessons).
+ */
+export async function claimQuestMapStage(
+  stageId: string,
+  stars: number,
+): Promise<{ stars: Record<string, number>; coins: number } | null> {
+  try {
+    const result = await callApi<{
+      stars: Record<string, number>;
+      coins: number;
+    }>("/api/claim-reward", {
+      type: "questMap",
+      category: stageId,
+      score: stars,
+    });
+    if (result.coins > 0) invalidateCoinQueries();
+    return result;
+  } catch (e) {
+    console.error("Failed to save a map stage:", e);
+    return null;
   }
 }
 

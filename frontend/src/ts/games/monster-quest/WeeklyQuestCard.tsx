@@ -8,12 +8,17 @@ import { MONSTER_ART } from "./quest-monsters";
 import { LANDS, MONSTER_INFO, TWISTS, weeklyPlan } from "./quest-rules";
 import { formatQuestTime, getWeeklyBoard } from "./weekly-quest-db";
 
-/** This week's quest for the whole school, and the fastest classes. */
+export type QuestKind = "free" | "weekly" | "map";
+
+/** Free quest / this week's quest (with the fastest classes) / Adventure Map. */
 export function WeeklyQuestCard(props: {
   week: number;
-  selected: boolean;
-  onSelect: (weekly: boolean) => void;
+  kind: QuestKind;
+  onSelect: (kind: QuestKind) => void;
+  /** the map is solo only */
+  mapOff?: boolean;
 }): JSXElement {
+  const selected = (): boolean => props.kind === "weekly";
   const plan = (): ReturnType<typeof weeklyPlan> => weeklyPlan(props.week);
   const board = useQuery(() => ({
     queryKey: ["weeklyQuest", props.week],
@@ -27,33 +32,39 @@ export function WeeklyQuestCard(props: {
 
   return (
     <div class="grid gap-2">
-      <div class="grid grid-cols-2 gap-2">
-        <button
-          type="button"
-          class={cn(
-            "press-3d cursor-pointer rounded-xl p-2 font-kid text-lg font-bold",
-            !props.selected
-              ? "bg-main text-bg"
-              : "bg-sub-alt text-text hover:bg-text hover:text-bg",
-          )}
-          onClick={() => props.onSelect(false)}
+      <div class="grid grid-cols-3 gap-2">
+        <For
+          each={
+            [
+              { kind: "free", label: "⚔️ Quest" },
+              { kind: "weekly", label: "🗓️ Weekly" },
+              { kind: "map", label: "🗺️ Map" },
+            ] as const
+          }
         >
-          🗺️ Free quest
-        </button>
-        <button
-          type="button"
-          class={cn(
-            "press-3d cursor-pointer rounded-xl p-2 font-kid text-lg font-bold",
-            props.selected
-              ? "bg-main text-bg"
-              : "bg-sub-alt text-text hover:bg-text hover:text-bg",
+          {(o) => (
+            <button
+              type="button"
+              disabled={o.kind === "map" && props.mapOff === true}
+              title={
+                o.kind === "map" && props.mapOff === true
+                  ? "The Adventure Map is for solo play"
+                  : undefined
+              }
+              class={cn(
+                "press-3d cursor-pointer rounded-xl p-2 font-kid text-base font-bold disabled:cursor-not-allowed disabled:opacity-50",
+                props.kind === o.kind
+                  ? "bg-main text-bg"
+                  : "bg-sub-alt text-text hover:bg-text hover:text-bg",
+              )}
+              onClick={() => props.onSelect(o.kind)}
+            >
+              {o.label}
+            </button>
           )}
-          onClick={() => props.onSelect(true)}
-        >
-          🗓️ Weekly quest
-        </button>
+        </For>
       </div>
-      <Show when={props.selected}>
+      <Show when={selected()}>
         <div class="grid gap-2 rounded-xl bg-sub-alt p-3 font-kid text-text">
           <div class="flex items-center gap-3">
             <img

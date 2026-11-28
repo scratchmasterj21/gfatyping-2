@@ -26,7 +26,6 @@ import {
 } from "./quest-fx";
 import { MONSTER_ART } from "./quest-monsters";
 import {
-  BATTLE_COUNT,
   CLASS_INFO,
   eventMs,
   HERO_TURN_MS,
@@ -478,7 +477,7 @@ export function QuestBattle(props: {
       setLand(e.land);
       setWeather(e.weather);
       setJoined(new Set<number>());
-      const boss = e.battle === BATTLE_COUNT - 1;
+      const boss = e.monsters.some((m) => m.boss);
       setBanner(boss ? "👑 BOSS BATTLE!" : `⚔️ Battle ${e.battle + 1}`);
       const kinds = [...new Set(e.monsters.map((m) => m.kind))];
       const sky =
@@ -1336,9 +1335,9 @@ export function QuestBattle(props: {
           )}
         </For>
         <span class="ml-auto text-sm text-game-grey">
-          {battle() === BATTLE_COUNT - 1
+          {monsters().some((m) => m.boss)
             ? "👑 Boss"
-            : `Battle ${battle() + 1}/${BATTLE_COUNT}`}
+            : `Battle ${battle() + 1}/${props.state.battles}`}
         </span>
       </div>
 

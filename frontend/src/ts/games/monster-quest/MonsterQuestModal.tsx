@@ -37,9 +37,11 @@ import {
   MONSTER_QUEST_PAID_RUNS_PER_DAY,
 } from "../mini/mini-game-reward";
 import { sfx } from "../mini/mini-sounds";
+import { AdventureMap, nextMapStage } from "./AdventureMap";
 import { HERO_ART } from "./hero-art";
 import { HeroPicker, useQuestHeroes } from "./HeroPicker";
-import { QUEST_LEVEL_STEPS } from "./quest-heroes";
+import { claimQuestMapStage, QUEST_LEVEL_STEPS } from "./quest-heroes";
+import { stageById, stageOpen, stageSetup, stageStars } from "./quest-map";
 import {
   closeTimedOut,
   createQuestRoom,
@@ -87,7 +89,7 @@ import {
   questWeek,
   submitWeeklyTime,
 } from "./weekly-quest-db";
-import { WeeklyQuestCard } from "./WeeklyQuestCard";
+import { QuestKind, WeeklyQuestCard } from "./WeeklyQuestCard";
 
 /** Kept as the old Monster Raid id so teacher game settings and coins carry over. */
 const GAME_ID = "monster-raid";
@@ -124,7 +126,11 @@ export function MonsterQuestModal(props: {
   const [now, setNow] = createSignal(Date.now());
   const [result, setResult] = createSignal<GameResultView | null>(null);
   const [claim, setClaim] = createSignal<MiniGameClaim | "pending">("pending");
-  const [weekly, setWeekly] = createSignal(false);
+  const [kind, setKind] = createSignal<QuestKind>("free");
+  const weekly = (): boolean => kind() === "weekly";
+  /** Adventure Map stage (solo only) */
+  const map = (): boolean => kind() === "map" && mode() === "solo";
+  const [stageId, setStageId] = createSignal<string>();
   /** my typing this quest, for the results */
   let typing = { chars: 0, ms: 0, errors: 0 };
   const onTyped = (t: { chars: number; ms: number; errors: number }): void => {
@@ -143,6 +149,7 @@ export function MonsterQuestModal(props: {
   /** "📚 Easy words · Medium after Top Row" */
   const wordsNote = (): string => {
     if (weekly()) return `🗓️ Weekly quest · ${WEEKLY_DIFFICULTY} words`;
+    if (map()) return "🗺️ Words from the stage's lesson";
     const level = difficulty().label;
     if (staff()) return `📚 ${level} words`;
     if (heroes.levelByTeacher()) {
@@ -160,6 +167,26 @@ export function MonsterQuestModal(props: {
   createEffect(() => {
     if (!heroes.canPlay(cls())) setCls("knight");
   });
+  // the map is solo only
+  createEffect(() => {
+    if (mode() === "together" && kind() === "map") setKind("free");
+  });
+  // on the map, start on the next stage to play
+  createEffect(() => {
+    if (kind() !== "map") return;
+    const cur = stageId();
+    const stage = cur === undefined ? undefined : stageById(cur);
+    if (stage === undefined || !stageOpen(stage, heroes.lessonDone)) {
+      setStageId(nextMapStage(heroes.lessonDone, heroes.mapStars())?.id);
+    }
+  });
+  const mapStage = (): ReturnType<typeof stageById> => {
+    const id = stageId();
+    const stage = id === undefined ? undefined : stageById(id);
+    return stage !== undefined && stageOpen(stage, heroes.lessonDone)
+      ? stage
+      : undefined;
+  };
 
   // solo
   const [solo, setSolo] = createSignal<{
@@ -394,7 +421,7 @@ export function MonsterQuestModal(props: {
     const score = questScore({
       won: st.won,
       stats,
-      battlesWon: st.won ? 3 : st.battle,
+      battlesWon: st.won ? st.battles : st.battle,
       mvp,
       words,
     });
@@ -406,8 +433,31 @@ export function MonsterQuestModal(props: {
     const awards =
       mode() === "together" ? questAwards(st.heroes, st.stats) : [];
     const plan = untrack(setup)?.weekly;
+    const stage = untrack(setup)?.stage;
+    const stars =
+      stage === undefined
+        ? questStars(st.won, st.heroes)
+        : stageStars(st.won, st.heroes);
     const clearMs = clock() - startAt();
     setWeeklyNote(undefined);
+    if (stage !== undefined && stars > 0 && getAuthenticatedUser() !== null) {
+      const before = untrack(heroes.mapStars)[stage.id] ?? 0;
+      if (stars > before) {
+        setWeeklyNote("Opening your chest…");
+        void claimQuestMapStage(stage.id, stars).then((r) => {
+          if (r === null) {
+            setWeeklyNote("Couldn't save your stars - check your connection.");
+            return;
+          }
+          heroes.setMapStars(r.stars);
+          setWeeklyNote(
+            r.coins > 0
+              ? `🎁 Stage chest: +${r.coins} coins!`
+              : `⭐ New best: ${stars} stars!`,
+          );
+        });
+      }
+    }
     if (plan !== undefined && st.won && getAuthenticatedUser() !== null) {
       setWeeklyNote("Sending your class time…");
       void submitWeeklyTime(plan.week, clearMs)
@@ -425,12 +475,14 @@ export function MonsterQuestModal(props: {
     }
     setResult({
       headline: st.won
-        ? "Quest complete! 🎉"
-        : st.battle === 2
+        ? stage !== undefined
+          ? "Stage cleared! 🎉"
+          : "Quest complete! 🎉"
+        : st.battle === st.battles - 1 && st.battles > 1
           ? "So close! The boss won this time."
           : "The monsters won this time!",
       score,
-      stars: questStars(st.won, st.heroes),
+      stars,
       stats: [
         { label: "⌨️ words typed", value: String(words) },
         { label: "typing speed", value: `${wpm} WPM` },
@@ -456,9 +508,24 @@ export function MonsterQuestModal(props: {
   // ---------------------------------------------------------- solo
   const startSolo = (): void => {
     setResult(null);
-    const party = buildParty([
-      { uid: ME, name: getSnapshot()?.name ?? "You", cls: cls() },
-    ]);
+    const player = { uid: ME, name: getSnapshot()?.name ?? "You", cls: cls() };
+    const stage = map() ? mapStage() : undefined;
+    if (stage !== undefined) {
+      void stageSetup(stage, player, Math.floor(Math.random() * 2 ** 31)).then(
+        (stageQuest) => {
+          setSolo({
+            setup: stageQuest,
+            startAt: Date.now() + START_PAUSE_MS,
+            inputs: [],
+            times: [],
+          });
+          setNow(Date.now());
+          setPhase("playing");
+        },
+      );
+      return;
+    }
+    const party = buildParty([player]);
     const plan = weekly() ? weeklyPlan(questWeek()) : undefined;
     setSolo({
       setup:
@@ -621,8 +688,17 @@ export function MonsterQuestModal(props: {
                   when={mode() === "together"}
                   fallback={
                     <GameSetupPrimaryAction
-                      text="Start the quest!"
-                      disabled={!weekly() && !heroes.levelReady()}
+                      text={
+                        !map()
+                          ? "Start the quest!"
+                          : mapStage() === undefined
+                            ? "Finish a lesson to open the map"
+                            : `Play: ${mapStage()?.name ?? ""}`
+                      }
+                      disabled={
+                        (!weekly() && !heroes.levelReady()) ||
+                        (map() && mapStage() === undefined)
+                      }
                       onClick={startSolo}
                     />
                   }
@@ -687,6 +763,12 @@ export function MonsterQuestModal(props: {
                     </li>
                     <li>👑 Win 2 battles, then beat the boss!</li>
                     <li>
+                      🗺️ Adventure Map: every lesson you finish opens a stage
+                      with that lesson&apos;s words. Clear it for a 🎁 coin
+                      chest, get ★★★ for a bonus, and beat each world&apos;s 👑
+                      boss!
+                    </li>
+                    <li>
                       🪙 Earn coins for up to {MONSTER_QUEST_PAID_RUNS_PER_DAY}{" "}
                       quests a day - more typing means more coins.
                     </li>
@@ -728,11 +810,22 @@ export function MonsterQuestModal(props: {
                 <GameSetupSection title="Quest">
                   <WeeklyQuestCard
                     week={questWeek()}
-                    selected={weekly()}
-                    onSelect={setWeekly}
+                    kind={kind()}
+                    onSelect={setKind}
+                    mapOff={mode() === "together"}
                   />
                 </GameSetupSection>
               </div>
+              <Show when={map()}>
+                <GameSetupSection title="Adventure Map">
+                  <AdventureMap
+                    lessonDone={heroes.lessonDone}
+                    stars={heroes.mapStars()}
+                    selected={stageId()}
+                    onSelect={setStageId}
+                  />
+                </GameSetupSection>
+              </Show>
               <GameSetupSection title="Pick your hero">
                 <HeroPicker
                   heroes={heroes}
@@ -740,7 +833,7 @@ export function MonsterQuestModal(props: {
                   onSelect={setCls}
                 />
               </GameSetupSection>
-              <Show when={staff() && !weekly()}>
+              <Show when={staff() && !weekly() && !map()}>
                 <GameSetupSection title="Words (staff)">
                   <DifficultySegmented
                     compact
@@ -895,7 +988,15 @@ export function MonsterQuestModal(props: {
                   .filter((n) => n !== undefined)
                   .join(" ")}
                 onPlayAgain={mode() === "solo" ? startSolo : undefined}
-                onExit={() => props.onClose()}
+                onExit={() => {
+                  // map stages go back to the map
+                  if (untrack(setup)?.stage !== undefined) {
+                    setResult(null);
+                    setPhase("pick");
+                  } else {
+                    props.onClose();
+                  }
+                }}
               />
             )}
           </Show>

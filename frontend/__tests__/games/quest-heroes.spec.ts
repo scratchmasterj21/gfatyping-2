@@ -54,8 +54,13 @@ describe("monster quest hero shop", () => {
     const st = questHeroStateFromDoc({
       coins: 120,
       ownedQuestHeroes: { rogue: true, knight: true, nope: true },
+      questMapStars: { "home-index": 3, junk: "x" },
     });
-    expect(st).toEqual({ coins: 120, owned: ["rogue"] });
+    expect(st).toEqual({
+      coins: 120,
+      owned: ["rogue"],
+      mapStars: { "home-index": 3 },
+    });
     expect(canPlayHero("knight", [], true)).toBe(true);
     expect(canPlayHero("rogue", ["rogue"], false)).toBe(true);
     expect(canPlayHero("rogue", ["rogue"], true)).toBe(false);

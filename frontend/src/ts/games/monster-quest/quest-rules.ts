@@ -479,7 +479,21 @@ export type QuestSetup = {
   party: HeroSetup[];
   /** the weekly quest: fixed land + boss and a twist */
   weekly?: WeeklySetup;
+  /** an Adventure Map stage: one battle in a set land (two with a boss) */
+  stage?: StageSetup;
 };
+
+/** Adventure Map stage (see quest-map.ts). */
+export type StageSetup = {
+  id: string;
+  land: LandId;
+  /** world boss stage: a minion battle, a level up, then this boss */
+  boss?: MonsterKind;
+};
+
+/** Battles in a quest: 3 normally, 1 for a map stage, 2 for a boss stage. */
+export const battleCountFor = (setup: QuestSetup): number =>
+  setup.stage === undefined ? BATTLE_COUNT : setup.stage.boss ? 2 : 1;
 
 // ---------------------------------------------------------------- weekly
 
@@ -1766,6 +1780,8 @@ export type QuestState = {
   pending: Pending | null;
   /** inputs used so far */
   used: number;
+  /** battles in this quest (the last one is the boss, if any) */
+  battles: number;
   /** events.length just before input k was applied (for timing) */
   inputStart: number[];
   stats: Record<number, HeroStats>;
@@ -3348,6 +3364,7 @@ export function runQuest(setup: QuestSetup, inputs: QuestInput[]): QuestState {
   const playerCount = setup.party.filter((h) => h.uid !== null).length;
   const d = setup.difficulty;
   const weekly = setup.weekly;
+  const stage = setup.stage;
   const twist = weekly?.twist;
   const s: QuestState = {
     battle: 0,
@@ -3385,6 +3402,7 @@ export function runQuest(setup: QuestSetup, inputs: QuestInput[]): QuestState {
     events: [],
     pending: null,
     used: 0,
+    battles: battleCountFor(setup),
     inputStart: [],
     stats: Object.fromEntries(
       setup.party.map((h) => [
@@ -3418,7 +3436,7 @@ export function runQuest(setup: QuestSetup, inputs: QuestInput[]): QuestState {
   const startBattle = (kinds: MonsterKind[]): void => {
     s.monsters = makeMonsters(kinds, d);
     // battle 2 faces levelled-up heroes
-    if (s.battle === 1) {
+    if (s.battle === 1 && stage === undefined) {
       for (const m of s.monsters) {
         m.maxHp = Math.round(m.maxHp * 1.2);
         m.hp = m.maxHp;
@@ -3616,15 +3634,19 @@ export function runQuest(setup: QuestSetup, inputs: QuestInput[]): QuestState {
   if (twist !== undefined) s.twist = twist;
   if (twist === "giant") s.potions += 2;
   if (twist === "gold") s.gold += 25;
+  const fixedLand = weekly?.land ?? stage?.land;
   const landChoice =
-    weekly === undefined
+    fixedLand === undefined
       ? vote("land", landOptions())
-      : (landOptions().find((o) => o.id === weekly.land) ?? null);
+      : (landOptions().find((o) => o.id === fixedLand) ?? null);
   if (landChoice === null) return s;
   const land = landChoice.id as LandId;
   s.land = land;
   s.events.push({ type: "path", topic: "land", choice: landChoice, land });
-  startBattle(battleKinds(setup.seed, land, 0));
+  // a plain map stage is one bigger battle; everything else starts small
+  startBattle(
+    battleKinds(setup.seed, land, stage !== undefined && !stage.boss ? 1 : 0),
+  );
 
   /** monsters reacting to being hit */
   const reactions = (): void => {
@@ -4006,7 +4028,7 @@ export function runQuest(setup: QuestSetup, inputs: QuestInput[]): QuestState {
       s.over = true;
       s.events.push({ type: "end", won: false });
     } else if (alive(s.monsters).length === 0) {
-      if (s.battle + 1 >= BATTLE_COUNT) {
+      if (s.battle + 1 >= s.battles) {
         s.over = true;
         s.won = true;
         s.events.push({ type: "end", won: true });
@@ -4036,12 +4058,16 @@ export function runQuest(setup: QuestSetup, inputs: QuestInput[]): QuestState {
           h.counter = false;
         }
         s.events.push({ type: "rest", hp: s.heroes.map((h) => h.hp) });
-        if (s.battle === BATTLE_COUNT - 1) {
-          if (!journeyStop(stopB, 2)) return s;
+        if (s.battle === s.battles - 1) {
+          // a boss stage levels up right before the boss; quests stop on the way
+          if (stage !== undefined ? !levelUp() : !journeyStop(stopB, 2)) {
+            return s;
+          }
+          const fixedBoss = weekly?.boss ?? stage?.boss;
           const bossChoice =
-            weekly === undefined
+            fixedBoss === undefined
               ? vote("boss", bossOptions(land))
-              : (bossOptions(land).find((o) => o.id === weekly.boss) ??
+              : (bossOptions(land).find((o) => o.id === fixedBoss) ??
                 bossOptions(land)[0] ??
                 null);
           if (bossChoice === null) return s;
