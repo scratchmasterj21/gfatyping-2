@@ -32,6 +32,7 @@ import {
   HERO_TURN_MS,
   HeroAction,
   HeroInput,
+  HeroState,
   heroId,
   HitResult,
   LandId,
@@ -66,7 +67,8 @@ type Motion =
   | "spin-dash"
   | "leap"
   | "stomp"
-  | "channel";
+  | "channel"
+  | "sneak";
 const MOTION_CLASS: Record<Motion, string> = {
   "lunge-left": "animate-quest-lunge-left",
   "lunge-right": "animate-quest-lunge-right",
@@ -75,6 +77,29 @@ const MOTION_CLASS: Record<Motion, string> = {
   leap: "animate-quest-leap",
   stomp: "animate-quest-stomp",
   channel: "animate-quest-channel",
+  sneak: "animate-quest-sneak",
+};
+/** how long each motion runs (ms) */
+const MOTION_MS: Record<Motion, number> = {
+  "lunge-left": 720,
+  "lunge-right": 720,
+  cast: 720,
+  "spin-dash": 900,
+  leap: 900,
+  stomp: 800,
+  channel: 1200,
+  sneak: 760,
+};
+/** Hero skills with their own move (the rest lunge or cast). */
+const SKILL_MOTION: Record<string, Motion> = {
+  "Sky Jump": "leap",
+  "Sneak Attack": "sneak",
+  Cleave: "spin-dash",
+};
+/** Moves whose hit lands later than usual (after a jump). */
+const LATE_HIT_MS: Record<string, number> = {
+  "Sky Jump": 560,
+  "Sneak Attack": 420,
 };
 
 /** Each super move's hero motion and the effect on its targets. */
@@ -89,35 +114,35 @@ const ULT_SHOW: Record<UltimateId, { motion: Motion; fx: FxKind }> = {
   slam: { motion: "stomp", fx: "eruption" },
   judgement: { motion: "leap", fx: "pillar" },
   aura: { motion: "channel", fx: "dome" },
-  vanish: { motion: "spin-dash", fx: "charge" },
-  startoss: { motion: "spin-dash", fx: "slash" },
+  vanish: { motion: "spin-dash", fx: "smoke" },
+  startoss: { motion: "spin-dash", fx: "stars" },
   hawk: { motion: "channel", fx: "megaimpact" },
-  arrowrain: { motion: "channel", fx: "slash" },
+  arrowrain: { motion: "channel", fx: "arrows" },
   phoenix: { motion: "channel", fx: "fire" },
   titan: { motion: "stomp", fx: "eruption" },
   thunderpalm: { motion: "leap", fx: "bolt" },
-  innerpeace: { motion: "channel", fx: "hearts" },
-  smokebomb: { motion: "spin-dash", fx: "dome" },
-  shadowclone: { motion: "spin-dash", fx: "megaimpact" },
+  innerpeace: { motion: "channel", fx: "zen" },
+  smokebomb: { motion: "spin-dash", fx: "smoke" },
+  shadowclone: { motion: "sneak", fx: "clone" },
   meteor: { motion: "channel", fx: "eruption" },
   stormcall: { motion: "channel", fx: "bolt" },
-  anthem: { motion: "channel", fx: "hearts" },
-  lullaby: { motion: "channel", fx: "frost" },
-  rampage: { motion: "leap", fx: "megaimpact" },
-  warcry: { motion: "stomp", fx: "eruption" },
-  bearform: { motion: "stomp", fx: "dome" },
-  grove: { motion: "channel", fx: "hearts" },
-  pindown: { motion: "channel", fx: "megaimpact" },
-  packhunt: { motion: "spin-dash", fx: "tornado" },
-  wolves: { motion: "channel", fx: "tornado" },
-  ancestors: { motion: "channel", fx: "pillar" },
-  cometdive: { motion: "leap", fx: "megaimpact" },
-  spearsweep: { motion: "spin-dash", fx: "tornado" },
-  petalstorm: { motion: "spin-dash", fx: "tornado" },
-  moonslash: { motion: "leap", fx: "megaimpact" },
+  anthem: { motion: "channel", fx: "notes" },
+  lullaby: { motion: "channel", fx: "zzz" },
+  rampage: { motion: "leap", fx: "rage" },
+  warcry: { motion: "stomp", fx: "shout" },
+  bearform: { motion: "stomp", fx: "bear" },
+  grove: { motion: "channel", fx: "bloom" },
+  pindown: { motion: "channel", fx: "pin" },
+  packhunt: { motion: "channel", fx: "mark" },
+  wolves: { motion: "channel", fx: "wolf" },
+  ancestors: { motion: "channel", fx: "feathers" },
+  cometdive: { motion: "leap", fx: "comet" },
+  spearsweep: { motion: "spin-dash", fx: "cleave" },
+  petalstorm: { motion: "spin-dash", fx: "petals" },
+  moonslash: { motion: "leap", fx: "moon" },
   turret: { motion: "channel", fx: "charge" },
-  megabomb: { motion: "channel", fx: "eruption" },
-  sanctuary: { motion: "channel", fx: "dome" },
+  megabomb: { motion: "channel", fx: "megabomb" },
+  sanctuary: { motion: "channel", fx: "bless" },
   purify: { motion: "channel", fx: "pillar" },
 };
 /** cut-in first, then the effect, then the hits land */
@@ -285,7 +310,8 @@ export function QuestBattle(props: {
       setCutIn(null);
       setUltField(u);
       setMotion({ id: e.actor, kind: ULT_SHOW[u].motion });
-      const targets = e.shields ?? e.hits.map((h) => h.id);
+      const hitIds = e.shields ?? e.hits.map((h) => h.id);
+      const targets = hitIds.length > 0 ? hitIds : [e.actor];
       for (const t of targets) effect(t, ULT_SHOW[u].fx, true, 1700);
       if (
         u === "mighty" ||
@@ -657,12 +683,18 @@ export function QuestBattle(props: {
     );
     const kind = fxForMove(e.move, hero);
     const melee =
-      strikes && (kind === "slash" || kind === "bigslash" || kind === "claw");
-    setMotion({
-      id: e.actor,
-      kind: melee ? (hero ? "lunge-left" : "lunge-right") : "cast",
-    });
-    setTimeout(() => setMotion(null), 720);
+      strikes &&
+      (kind === "slash" ||
+        kind === "bigslash" ||
+        kind === "claw" ||
+        kind === "flurry" ||
+        kind === "iaido" ||
+        kind === "cleave");
+    const move: Motion =
+      (hero ? SKILL_MOTION[e.move] : undefined) ??
+      (melee ? (hero ? "lunge-left" : "lunge-right") : "cast");
+    setMotion({ id: e.actor, kind: move });
+    setTimeout(() => setMotion(null), MOTION_MS[move]);
     // a monster's fading / flying / charging shows after its move
     const flags = e.flags;
     if (flags !== undefined) {
@@ -676,17 +708,25 @@ export function QuestBattle(props: {
       e.shields ??
       (e.shield !== undefined
         ? [e.shield]
-        : kind === "charge"
+        : kind === "charge" || e.hits.length === 0
           ? [e.actor]
           : e.hits.map((h) => h.id));
-    for (const t of fxTargets) effect(t, kind, hero);
+    // chain lightning jumps from one monster to the next
+    const step = kind === "chain" ? 170 : 0;
+    fxTargets.forEach((t, i) => {
+      if (i === 0 || step === 0) effect(t, kind, hero);
+      else setTimeout(() => effect(t, kind, hero), i * step);
+    });
     const tint = flashFor(kind);
     if (tint !== null && e.hits.length > 1) {
       const id = ++popupId;
       setFlash({ id, kind: tint });
       setTimeout(() => setFlash((f) => (f?.id === id ? null : f)), 650);
     }
-    hitTimer = setTimeout(() => applyHits(e.hits), HIT_DELAY_MS);
+    hitTimer = setTimeout(
+      () => applyHits(e.hits),
+      (hero ? LATE_HIT_MS[e.move] : undefined) ?? HIT_DELAY_MS,
+    );
   };
 
   // play events one at a time, after the 3-2-1
@@ -1420,6 +1460,15 @@ export function QuestBattle(props: {
                     style={{ width: `${(m().hp / m().maxHp) * 100}%` }}
                   ></div>
                 </div>
+                <Show
+                  when={
+                    caughtUp() &&
+                    props.state.monsters[m().index]?.marked === true &&
+                    m().hp > 0
+                  }
+                >
+                  <span class="pointer-events-none absolute top-[40%] left-1/2 h-14 w-14 -translate-1/2 animate-quest-pulse rounded-full border-4 border-dashed border-game-red"></span>
+                </Show>
                 <BadgeRow badges={monsterBadges(m().index)} />
                 <FxLayer effects={effects()} target={`m${m().index}`} />
                 <BurstLayer bursts={bursts()} target={`m${m().index}`} />
@@ -1432,6 +1481,16 @@ export function QuestBattle(props: {
           <For each={party()}>
             {(h) => {
               const asleep = (): boolean => (heroHp()[h.slot] ?? 1) <= 0;
+              /** lasting things to draw next to the hero (after playback) */
+              const live = (): HeroState | undefined => {
+                const x = props.state.heroes[h.slot];
+                return x !== undefined && x.hp > 0 && caughtUp()
+                  ? x
+                  : undefined;
+              };
+              const bear = (): boolean => (live()?.taunt ?? 0) > 0;
+              const aloft = (): boolean =>
+                live()?.hidden === true && h.cls === "lancer";
               return (
                 <div
                   class={cn(
@@ -1440,9 +1499,11 @@ export function QuestBattle(props: {
                     motionClass(`h${h.slot}`),
                   )}
                 >
+                  <HeroCompanions hero={live()} />
                   <span
                     class={cn(
-                      "block",
+                      "block transition-[translate] duration-500",
+                      aloft() && "-translate-y-[5cqh] scale-90 opacity-80",
                       asleep()
                         ? ""
                         : victory()
@@ -1451,11 +1512,20 @@ export function QuestBattle(props: {
                     )}
                     style={{ "animation-delay": `${h.slot * 0.15}s` }}
                   >
+                    <Show when={bear()}>
+                      <span class="absolute inset-0 grid place-items-center text-[min(17cqh,4.5rem)] leading-none">
+                        🐻
+                      </span>
+                    </Show>
                     <img
                       src={HERO_ART[h.cls]}
                       alt={CLASS_INFO[h.cls].name}
                       class={cn(
                         "h-[min(20cqh,5.5rem)] w-auto transition-[rotate,opacity,filter] duration-300 [image-rendering:pixelated]",
+                        bear() && "opacity-0",
+                        live()?.hidden === true &&
+                          h.cls !== "lancer" &&
+                          "opacity-30",
                         asleep() && "rotate-90 opacity-50 grayscale",
                         hurt().has(`h${h.slot}`) && "animate-quest-hit",
                         h.uid === props.myUid &&
@@ -1464,6 +1534,9 @@ export function QuestBattle(props: {
                       )}
                     />
                   </span>
+                  <Show when={aloft()}>
+                    <span class="absolute bottom-0 left-1/2 h-2 w-12 -translate-x-1/2 rounded-[50%] bg-game-ink/50"></span>
+                  </Show>
                   <BadgeRow badges={heroBadges(h.slot)} side />
                   <FxLayer effects={effects()} target={`h${h.slot}`} />
                   <BurstLayer bursts={bursts()} target={`h${h.slot}`} />
@@ -1999,6 +2072,40 @@ function BurstLayer(props: { bursts: Burst[]; target: string }): JSXElement {
         </span>
       )}
     </For>
+  );
+}
+
+/** A hero's lasting helpers: spirit, turret, totem, shield. */
+function HeroCompanions(props: { hero: HeroState | undefined }): JSXElement {
+  const h = (): HeroState | undefined => props.hero;
+  return (
+    <>
+      <Show when={(h()?.ward ?? 0) > 0}>
+        <span class="pointer-events-none absolute top-1/2 left-1/2 h-[min(24cqh,6.5rem)] w-[min(24cqh,6.5rem)] -translate-1/2 animate-quest-pulse rounded-full border-2 border-game-gold bg-game-gold/15 shadow-[0_0_14px_var(--color-game-gold)]"></span>
+      </Show>
+      <Show when={(h()?.familiar ?? 0) > 0 && h()?.cls === "summoner"}>
+        <span class="pointer-events-none absolute -top-6 right-0 z-[1] grid h-8 w-8 animate-quest-float place-items-center rounded-full bg-radial from-game-cream via-game-gold/80 to-transparent text-lg shadow-[0_0_16px_var(--color-game-gold)]">
+          ✨
+        </span>
+      </Show>
+      <Show when={(h()?.familiar ?? 0) > 0 && h()?.cls === "engineer"}>
+        <span class="pointer-events-none absolute -right-6 bottom-0 z-[1] flex flex-col items-center">
+          <span class="relative h-3 w-6 rounded-t-md bg-game-grey">
+            <span class="absolute top-1 -left-4 h-1.5 w-5 rounded-l-sm bg-game-ink"></span>
+          </span>
+          <span class="h-3 w-8 rounded-sm border-2 border-game-ink bg-game-yellow"></span>
+        </span>
+      </Show>
+      <Show when={(h()?.totem ?? 0) > 0}>
+        <span class="pointer-events-none absolute -right-5 bottom-0 z-[1] flex flex-col items-center">
+          <span class="text-base leading-none">🪶</span>
+          <span class="h-3 w-4 rounded-sm bg-game-red"></span>
+          <span class="h-3 w-4 rounded-sm bg-game-green"></span>
+          <span class="h-3 w-4 rounded-sm bg-game-blue"></span>
+          <span class="absolute -inset-2 animate-quest-pulse rounded-full bg-game-green/20"></span>
+        </span>
+      </Show>
+    </>
   );
 }
 
