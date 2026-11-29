@@ -311,6 +311,7 @@ export function WordDefenderModal(props: Props): JSXElement {
         await createArcadeRoom(KIND, {
           difficultyLabel: difficulty().label,
           wordListLabel: option.label,
+          wordListId: option.id,
           words: await option.getWords(),
           lives: START_LIVES,
         }),
@@ -328,7 +329,7 @@ export function WordDefenderModal(props: Props): JSXElement {
     }
     setRoomBusy(true);
     try {
-      watch(await joinArcadeRoom(KIND, joinCode(), START_LIVES));
+      watch(await joinArcadeRoom(KIND, joinCode(), START_LIVES, lv.roomLock));
     } catch (error) {
       showErrorNotification("Could not join the room", { error });
     } finally {

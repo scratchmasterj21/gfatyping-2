@@ -261,7 +261,10 @@ export function RescueShipModal(props: {
     const awards = mode() === "together" ? shipAwards(s.crew, v.stats) : [];
     // coins and pets now: a Back tap during the pause used to cancel them
     setClaim("pending");
-    void claimMiniGameReward(GAME_ID, score, { pets }).then(setClaim);
+    void claimMiniGameReward(GAME_ID, score, {
+      pets,
+      level: s.difficulty.label,
+    }).then(setClaim);
     resultTimer = setTimeout(() => {
       resultTimer = undefined;
       setResult({
@@ -386,7 +389,7 @@ export function RescueShipModal(props: {
   const joinRoom = async (): Promise<void> => {
     setRoomBusy(true);
     try {
-      watchRoom(await joinShipRoom(joinCode(), station()));
+      watchRoom(await joinShipRoom(joinCode(), station(), lv.roomLock));
     } catch (e) {
       showErrorNotification("Could not join", { error: e });
     } finally {

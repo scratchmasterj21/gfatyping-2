@@ -165,6 +165,7 @@ export function FruitNinjaModal(props: Props): JSXElement {
   };
 
   const race = useScoreRace({
+    check: (room) => lv.roomLock(room),
     gameId: "fruit-ninja",
     title: "Fruit Ninja",
     onStart: (room) => void startRace(room),
@@ -188,6 +189,7 @@ export function FruitNinjaModal(props: Props): JSXElement {
       durationSec: raceLength(),
       difficultyLabel: difficulty().label,
       wordListLabel: option.label,
+      wordListId: option.id,
       words: await option.getWords(),
     });
   };

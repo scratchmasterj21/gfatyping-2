@@ -39,7 +39,12 @@ export type MiniGameClaim = (
 export async function claimMiniGameReward(
   gameId: MiniGameId,
   score: number,
-  extra?: { pets?: Record<string, number>; gems?: Record<string, number> },
+  extra?: {
+    pets?: Record<string, number>;
+    gems?: Record<string, number>;
+    /** word level / speed played (Medium and Hard count for more) */
+    level?: string;
+  },
 ): Promise<MiniGameClaim> {
   if (!isAuthenticated()) return { kind: "signedOut" };
   try {

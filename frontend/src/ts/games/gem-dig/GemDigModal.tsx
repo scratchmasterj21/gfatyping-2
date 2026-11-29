@@ -308,7 +308,12 @@ export function GemDigModal(props: {
     setPhase("result");
     props.onResult?.(score);
     setClaim("pending");
-    void claimMiniGameReward("gem-dig", score, { gems: found }).then((c) => {
+    void claimMiniGameReward("gem-dig", score, {
+      gems: found,
+      level:
+        untrack(room)?.difficultyLabel ??
+        (untrack(kind) === "daily" ? "Medium" : untrack(difficulty).label),
+    }).then((c) => {
       setClaim(c);
       if (c.digGems !== undefined) setBook(c.digGems);
     });
@@ -494,6 +499,7 @@ export function GemDigModal(props: {
       const code = await createDigRoom({
         difficultyLabel: difficulty().label,
         wordListLabel: selected().label,
+        wordListId: selected().id,
         words,
         world: world(),
       });
@@ -508,7 +514,7 @@ export function GemDigModal(props: {
   const joinRoom = async (): Promise<void> => {
     setRoomBusy(true);
     try {
-      const code = await joinDigRoom(joinCode());
+      const code = await joinDigRoom(joinCode(), lv.roomLock);
       watchRoom(code);
     } catch (e) {
       showErrorNotification("Could not join", { error: e });

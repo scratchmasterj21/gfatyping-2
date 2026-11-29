@@ -42,6 +42,8 @@ export type GhostRoom = {
   difficultyLabel: string;
   maxWave: 5 | 10;
   wordListLabel: string;
+  /** lesson / group id of the word list (rooms made before it: none) */
+  wordListId?: string;
   words: string[];
   players: Record<string, GhostRoomPlayer>;
 };
@@ -109,6 +111,8 @@ export async function createGhostRoom(input: {
   difficultyLabel: string;
   maxWave: 5 | 10;
   wordListLabel: string;
+  /** lesson / group id of the word list (rooms made before it: none) */
+  wordListId?: string;
   words: string[];
 }): Promise<string> {
   const user = currentUser();
@@ -142,6 +146,9 @@ export async function createGhostRoom(input: {
         difficultyLabel: input.difficultyLabel,
         maxWave: input.maxWave,
         wordListLabel: input.wordListLabel,
+        ...(input.wordListId === undefined
+          ? {}
+          : { wordListId: input.wordListId }),
         words,
         players: { [user.uid]: player },
       } satisfies GhostRoom;
@@ -159,12 +166,18 @@ export async function createGhostRoom(input: {
   throw new Error("Could not create a room. Try again.");
 }
 
-export async function joinGhostRoom(rawCode: string): Promise<string> {
+export async function joinGhostRoom(
+  rawCode: string,
+  /** why I can't join (e.g. easier than my level) */
+  check?: (room: GhostRoom) => string | undefined,
+): Promise<string> {
   const user = currentUser();
   const roomCode = rawCode.trim();
   const snap = await get(roomRef(roomCode));
   const room = roomFromSnapshot(snap);
   if (room === null) throw new Error("Room not found");
+  const why = check?.(room);
+  if (why !== undefined) throw new Error(why);
   if (room.status !== "lobby") throw new Error("That game has already started");
   const players = Object.values(room.players ?? {});
   if (players.length >= MAX_PLAYERS && room.players[user.uid] === undefined) {

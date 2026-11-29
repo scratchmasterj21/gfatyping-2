@@ -261,7 +261,9 @@ export function WordPongModal(props: {
     setPhase("result");
     props.onResult?.(score);
     setClaim("pending");
-    void claimMiniGameReward("word-pong", score).then(setClaim);
+    void claimMiniGameReward("word-pong", score, {
+      level: untrack(room)?.difficultyLabel ?? untrack(difficulty).label,
+    }).then(setClaim);
   };
 
   // ---------------- solo vs a bot ----------------
@@ -455,7 +457,9 @@ export function WordPongModal(props: {
     setPhase("result");
     props.onResult?.(score);
     setClaim("pending");
-    void claimMiniGameReward("word-pong", score).then(setClaim);
+    void claimMiniGameReward("word-pong", score, {
+      level: untrack(room)?.difficultyLabel ?? untrack(difficulty).label,
+    }).then(setClaim);
     if (hits > 0 && getAuthenticatedUser() !== null) {
       void submitDailyBest("dailyRally", rallyDay, hits)
         .then((best) =>
@@ -596,6 +600,7 @@ export function WordPongModal(props: {
       const code = await createPongRoom({
         difficultyLabel: difficulty().label,
         wordListLabel: selected().label,
+        wordListId: selected().id,
         words,
       });
       watchRoom(code);
@@ -609,7 +614,7 @@ export function WordPongModal(props: {
   const joinRoom = async (): Promise<void> => {
     setRoomBusy(true);
     try {
-      const code = await joinPongRoom(joinCode());
+      const code = await joinPongRoom(joinCode(), lv.roomLock);
       watchRoom(code);
     } catch (e) {
       showErrorNotification("Could not join", { error: e });

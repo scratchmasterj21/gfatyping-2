@@ -452,6 +452,7 @@ export function GhostHunterModal(props: Props): JSXElement {
         difficultyLabel: difficulty().label,
         maxWave: maxWave(),
         wordListLabel: selected().label,
+        wordListId: selected().id,
         words,
       });
       watchRoom(code);
@@ -469,7 +470,7 @@ export function GhostHunterModal(props: Props): JSXElement {
     }
     setRoomBusy(true);
     try {
-      watchRoom(await joinGhostRoom(joinCode()));
+      watchRoom(await joinGhostRoom(joinCode(), lv.roomLock));
     } catch (error) {
       showErrorNotification("Could not join multiplayer room", { error });
     } finally {

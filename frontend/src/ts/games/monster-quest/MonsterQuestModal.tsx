@@ -716,7 +716,11 @@ export function MonsterQuestModal(props: {
   const joinRoom = async (): Promise<void> => {
     setRoomBusy(true);
     try {
-      watchRoom(await joinQuestRoom(joinCode(), cls()));
+      watchRoom(
+        await joinQuestRoom(joinCode(), cls(), (r) =>
+          r.weekly !== undefined ? undefined : heroes.roomLock(r),
+        ),
+      );
     } catch (e) {
       showErrorNotification("Could not join", { error: e });
     } finally {

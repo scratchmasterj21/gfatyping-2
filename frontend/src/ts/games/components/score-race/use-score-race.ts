@@ -56,6 +56,7 @@ export type ScoreRace = {
     durationSec: number;
     difficultyLabel: string;
     wordListLabel: string;
+    wordListId?: string;
     words: string[];
   }) => Promise<void>;
   join: () => Promise<void>;
@@ -80,6 +81,8 @@ export function useScoreRace(opts: {
   onStart: (room: ScoreRaceRoom) => void;
   /** the match is over - stop my game if it's still running */
   onEnd: () => void;
+  /** why I can't join a room (e.g. easier than my level) */
+  check?: (room: ScoreRaceRoom) => string | undefined;
 }): ScoreRace {
   const [code, setCode] = createSignal<string>();
   const [room, setRoom] = createSignal<ScoreRaceRoom>();
@@ -302,7 +305,7 @@ export function useScoreRace(opts: {
       }
       setBusy(true);
       try {
-        watch(await joinScoreRace(joinCode(), opts.gameId));
+        watch(await joinScoreRace(joinCode(), opts.gameId, opts.check));
       } catch (error) {
         showErrorNotification(`Could not join ${opts.title} room`, { error });
       } finally {

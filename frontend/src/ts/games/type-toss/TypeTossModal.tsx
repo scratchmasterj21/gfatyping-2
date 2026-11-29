@@ -316,6 +316,7 @@ export function TypeTossModal(props: Props): JSXElement {
           // the room's stall rides in the difficulty field
           difficultyLabel: st === "daily" ? "ducks" : st,
           wordListLabel: option.label,
+          wordListId: option.id,
           words: await option.getWords(),
           lives: 1,
         }),
@@ -333,7 +334,7 @@ export function TypeTossModal(props: Props): JSXElement {
     }
     setRoomBusy(true);
     try {
-      watch(await joinArcadeRoom(KIND, joinCode(), 1));
+      watch(await joinArcadeRoom(KIND, joinCode(), 1, lv.roomLock));
     } catch (error) {
       showErrorNotification("Could not join the room", { error });
     } finally {

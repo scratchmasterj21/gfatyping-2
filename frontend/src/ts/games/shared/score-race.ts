@@ -59,6 +59,8 @@ export type ScoreRaceRoom = {
   durationSec: number;
   difficultyLabel: string;
   wordListLabel: string;
+  /** lesson / group id of the word list (rooms made before it: none) */
+  wordListId?: string;
   /** empty for games that don't use words (Echo Keys) */
   words?: string[];
   players: Record<string, ScoreRacePlayer>;
@@ -97,6 +99,8 @@ export async function createScoreRace(input: {
   durationSec: number;
   difficultyLabel: string;
   wordListLabel: string;
+  /** lesson / group id of the word list (rooms made before it: none) */
+  wordListId?: string;
   words: string[];
 }): Promise<string> {
   const player = newPlayer();
@@ -116,6 +120,9 @@ export async function createScoreRace(input: {
         durationSec: input.durationSec,
         difficultyLabel: input.difficultyLabel,
         wordListLabel: input.wordListLabel,
+        ...(input.wordListId === undefined
+          ? {}
+          : { wordListId: input.wordListId }),
         ...(words.length > 0 ? { words } : {}),
         players: { [player.uid]: player },
       } satisfies ScoreRaceRoom;
@@ -133,12 +140,16 @@ export async function createScoreRace(input: {
 export async function joinScoreRace(
   rawCode: string,
   gameId: ScoreRaceGameId,
+  /** why I can't join (e.g. easier than my level) */
+  check?: (room: ScoreRaceRoom) => string | undefined,
 ): Promise<string> {
   const code = rawCode.trim();
   if (!/^\d{6}$/.test(code)) throw new Error("Enter the 6-digit room code");
   const player = newPlayer();
   const room = readRoom(await get(roomRef(code)));
   if (room?.gameId !== gameId) throw new Error("Room not found");
+  const why = check?.(room);
+  if (why !== undefined) throw new Error(why);
   if (room.status !== "lobby") {
     throw new Error("That match has already started");
   }

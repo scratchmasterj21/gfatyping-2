@@ -149,12 +149,16 @@ export async function createQuestRoom(input: {
 export async function joinQuestRoom(
   rawCode: string,
   cls: HeroClass,
+  /** why I can't join (e.g. easier than my level) */
+  check?: (room: QuestRoom) => string | undefined,
 ): Promise<string> {
   const code = rawCode.trim();
   if (!/^\d{6}$/.test(code)) throw new Error("Enter the 6-digit room code");
   const user = currentUser();
   const room = readRoom(await get(path(code)));
   if (room === null) throw new Error("Room not found");
+  const why = check?.(room);
+  if (why !== undefined) throw new Error(why);
   if (room.status !== "lobby") {
     throw new Error("That quest has already started");
   }

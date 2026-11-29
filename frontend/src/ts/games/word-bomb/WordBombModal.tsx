@@ -149,7 +149,9 @@ export function WordBombModal(props: {
     // score and coins now: a Back tap during the pause used to cancel them
     props.onResult?.(score);
     setClaim("pending");
-    void claimMiniGameReward("word-bomb", score).then(setClaim);
+    void claimMiniGameReward("word-bomb", score, {
+      level: untrack(room)?.difficultyLabel ?? untrack(difficulty).label,
+    }).then(setClaim);
     resultTimer = setTimeout(() => {
       resultTimer = undefined;
       setResult({
@@ -369,7 +371,7 @@ export function WordBombModal(props: {
   const joinRoom = async (): Promise<void> => {
     setRoomBusy(true);
     try {
-      watchRoom(await joinBombRoom(joinCode()));
+      watchRoom(await joinBombRoom(joinCode(), lv.roomLock));
     } catch (e) {
       showErrorNotification("Could not join", { error: e });
     } finally {

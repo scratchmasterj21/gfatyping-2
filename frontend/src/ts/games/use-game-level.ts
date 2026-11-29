@@ -8,7 +8,13 @@ import { gameListGroups } from "./word-defender/systems/vocab-pool";
 import { getUserId, isAuthenticated } from "../states/core";
 import { getSnapshot } from "../states/snapshot";
 import { getGameAccess, QuestLevel, resolvePolicy } from "./game-access";
-import { levelLock, speedLock, wordLevelFor, wordListLock } from "./game-level";
+import {
+  levelLock,
+  PAST,
+  speedLock,
+  wordLevelFor,
+  wordListLock,
+} from "./game-level";
 
 export type GameLevel = {
   /** lessons + teacher settings loaded (staff / signed out: always) */
@@ -26,6 +32,14 @@ export type GameLevel = {
   speedLock: (option: { label: string }) => string | undefined;
   /** word lists: current lesson group + last part of the one before */
   listLock: (option: { id: string }) => string | undefined;
+  /**
+   * Joining someone's room: harder words / faster / later lists are fine,
+   * anything easier than my level is not (staff: always fine).
+   */
+  roomLock: (room: {
+    difficultyLabel?: string;
+    wordListId?: string;
+  }) => string | undefined;
 };
 
 /** Lesson progress + teacher setting -> what a student may pick (cached). */
@@ -82,6 +96,20 @@ export function useGameLevel(enabled: () => boolean): GameLevel {
         ? undefined
         : speedLock(o.label, level(), teacher() !== undefined),
     listLock: (o) => (staff() ? undefined : lists()(o.id)),
+    roomLock: (room) => {
+      if (staff()) return undefined;
+      const label = room.difficultyLabel;
+      if (
+        label !== undefined &&
+        speedLock(label, level(), teacher() !== undefined) !== undefined
+      ) {
+        return "This room is easier than your level - host your own room!";
+      }
+      if (room.wordListId !== undefined && lists()(room.wordListId) === PAST) {
+        return "You're past this room's word list - host your own room!";
+      }
+      return undefined;
+    },
   };
 }
 

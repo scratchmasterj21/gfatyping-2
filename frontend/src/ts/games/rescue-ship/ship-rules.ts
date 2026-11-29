@@ -100,6 +100,11 @@ export type ShipDifficulty = DifficultyOption & {
   petStyle: "short" | "medium" | "story";
   /** task windows are multiplied by this */
   windowScale: number;
+  /**
+   * asteroids and shield words come this much less often: harder levels
+   * have longer phrases, so the same pace would mean far more typing
+   */
+  paceScale: number;
 };
 
 export const SHIP_DIFFICULTIES: ShipDifficulty[] = [
@@ -112,6 +117,7 @@ export const SHIP_DIFFICULTIES: ShipDifficulty[] = [
     repairSteps: 1,
     petStyle: "short",
     windowScale: 1.25,
+    paceScale: 1,
   },
   {
     label: "Medium",
@@ -121,6 +127,7 @@ export const SHIP_DIFFICULTIES: ShipDifficulty[] = [
     repairSteps: 2,
     petStyle: "medium",
     windowScale: 1,
+    paceScale: 1.2,
   },
   {
     label: "Hard",
@@ -128,9 +135,10 @@ export const SHIP_DIFFICULTIES: ShipDifficulty[] = [
     words: HARD_WORDS,
     pilotLength: 2,
     shieldLength: 2,
-    repairSteps: 3,
+    repairSteps: 2,
     petStyle: "story",
     windowScale: 0.9,
+    paceScale: 1.4,
   },
 ];
 
@@ -568,6 +576,8 @@ export type Task = {
 const CAPTAIN_GAP = 1.6;
 const CAPTAIN_WINDOW = 1.4;
 const captainFit = (word: string): number => 2500 + word.length * 400;
+/** a crew station: a little less time than the captain gets */
+const crewFit = (word: string): number => 2000 + word.length * 330;
 
 /** Every task in the run - the same for everyone with this seed. */
 export function shipTasks(
@@ -592,7 +602,8 @@ export function shipTasks(
     const every = Math.round(
       ([7000, 6000, 5000][zi] as number) *
         (z.kind === "meteors" ? 0.75 : 1) *
-        gap,
+        gap *
+        d.paceScale,
     );
     for (let t = z.start + 2500; t < z.end - 2000; t += every) {
       const frozen = z.kind === "ice";
@@ -608,7 +619,7 @@ export function shipTasks(
     }
 
     // shields: a charge word every 4s
-    const chargeEvery = Math.round(4000 * gap);
+    const chargeEvery = Math.round(4000 * gap * d.paceScale);
     for (let t = z.start + 1500; t < z.end; t += chargeEvery) {
       tasks.push({
         id: `s${n.s++}`,
@@ -730,12 +741,12 @@ export function shipTasks(
     dock: true,
   });
 
-  if (captain) {
-    // long phrases always get enough time to type
-    for (const task of tasks) {
-      if (task.kind !== "break") {
-        task.window = Math.max(task.window, captainFit(task.word));
-      }
+  // long phrases always get enough time to type (harder words = longer
+  // phrases, so Hard isn't short on time as well)
+  const fit = captain ? captainFit : crewFit;
+  for (const task of tasks) {
+    if (task.kind !== "break") {
+      task.window = Math.max(task.window, fit(task.word));
     }
   }
   return tasks.sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));

@@ -579,6 +579,7 @@ export function TypeRacerModal(props: Props): JSXElement {
         await createRacerRoom({
           durationSec: durationSec(),
           wordListLabel: option.label,
+          wordListId: option.id,
           words: await option.getWords(),
         }),
       );
@@ -596,7 +597,7 @@ export function TypeRacerModal(props: Props): JSXElement {
     }
     setRoomBusy(true);
     try {
-      watchRoom(await joinRacerRoom(joinCode()));
+      watchRoom(await joinRacerRoom(joinCode(), lv.roomLock));
     } catch (error) {
       showErrorNotification("Could not join race room", { error });
     } finally {

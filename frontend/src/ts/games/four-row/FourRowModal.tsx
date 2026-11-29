@@ -129,7 +129,9 @@ export function FourRowModal(props: {
     // score and coins now: a Back tap during the pause used to cancel them
     props.onResult?.(score);
     setClaim("pending");
-    void claimMiniGameReward("four-row", score).then(setClaim);
+    void claimMiniGameReward("four-row", score, {
+      level: untrack(room)?.difficultyLabel ?? untrack(difficulty).label,
+    }).then(setClaim);
     resultTimer = setTimeout(() => {
       resultTimer = undefined;
       setResult({
@@ -326,7 +328,7 @@ export function FourRowModal(props: {
   const joinRoom = async (): Promise<void> => {
     setRoomBusy(true);
     try {
-      watchRoom(await joinFourRoom(joinCode()));
+      watchRoom(await joinFourRoom(joinCode(), lv.roomLock));
     } catch (e) {
       showErrorNotification("Could not join", { error: e });
     } finally {

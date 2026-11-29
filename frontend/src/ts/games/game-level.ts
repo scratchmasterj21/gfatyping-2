@@ -19,6 +19,9 @@ export const LEVEL_STEPS: {
   { level: "Hard", requires: "all-keys", requiresName: "All Keys" },
 ];
 
+/** Lock reason for something easier than the student's level. */
+export const PAST = "you're past this!";
+
 /** The teacher's fixed level wins; otherwise the highest step finished. */
 export function wordLevelFor(
   groupDone: (groupId: string) => boolean,
@@ -40,7 +43,7 @@ export function levelLock(
 ): string | undefined {
   if (option === mine || levelIndex(option) === -1) return undefined;
   if (byTeacher) return "set by your teacher";
-  if (levelIndex(option) < levelIndex(mine)) return "you're past this!";
+  if (levelIndex(option) < levelIndex(mine)) return PAST;
   const step = LEVEL_STEPS.find((s) => s.level === option);
   return `finish ${step?.requiresName ?? "more"} lessons`;
 }
@@ -53,7 +56,7 @@ export function speedLock(
 ): string | undefined {
   const i = levelIndex(option);
   if (i === -1 || i >= levelIndex(mine)) return undefined;
-  return byTeacher ? "set by your teacher" : "you're past this!";
+  return byTeacher ? "set by your teacher" : PAST;
 }
 
 export type LessonGroupLite = {
@@ -114,7 +117,7 @@ export function wordListLock(
     const gi = groupIndex.get(id);
     if (gi === undefined) return undefined;
     if (teacher !== undefined) return "set by your teacher";
-    if (current === undefined || gi <= cur) return "you're past this!";
+    if (current === undefined || gi <= cur) return PAST;
     return `finish ${current.name} first`;
   };
 }

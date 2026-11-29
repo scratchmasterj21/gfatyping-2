@@ -53,6 +53,8 @@ export type ArcadeRoom = {
   seed?: number;
   difficultyLabel: string;
   wordListLabel: string;
+  /** lesson / group id of the word list (rooms made before it: none) */
+  wordListId?: string;
   words: string[];
   players: Record<string, ArcadePlayer>;
   kills?: Record<string, string>;
@@ -103,6 +105,7 @@ export async function createArcadeRoom(
   input: {
     difficultyLabel: string;
     wordListLabel: string;
+    wordListId?: string;
     words: string[];
     lives: number;
   },
@@ -123,6 +126,9 @@ export async function createArcadeRoom(
         createdAt: Date.now(),
         difficultyLabel: input.difficultyLabel,
         wordListLabel: input.wordListLabel,
+        ...(input.wordListId === undefined
+          ? {}
+          : { wordListId: input.wordListId }),
         words,
         players: { [player.uid]: player },
       } satisfies ArcadeRoom;
@@ -142,11 +148,15 @@ export async function joinArcadeRoom(
   kind: ArcadeKind,
   rawCode: string,
   lives: number,
+  /** why I can't join (e.g. easier than my level) */
+  check?: (room: ArcadeRoom) => string | undefined,
 ): Promise<string> {
   const code = rawCode.trim();
   const player = newPlayer(lives);
   const room = readRoom(await get(path(kind, code)));
   if (room === null) throw new Error("Room not found");
+  const why = check?.(room);
+  if (why !== undefined) throw new Error(why);
   if (room.status !== "lobby") throw new Error("That game has already started");
   if (
     Object.keys(room.players ?? {}).length >= MAX_PLAYERS[kind] &&

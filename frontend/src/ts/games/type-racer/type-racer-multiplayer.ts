@@ -47,6 +47,8 @@ export type RacerRoom = {
   durationSec: 30 | 60;
   targetChars: number;
   wordListLabel: string;
+  /** lesson / group id of the word list (rooms made before it: none) */
+  wordListId?: string;
   words: string[];
   players: Record<string, RacerPlayer>;
   /** race number (rematches count up) */
@@ -121,6 +123,8 @@ function readRoom(snapshot: DataSnapshot): RacerRoom | null {
 export async function createRacerRoom(input: {
   durationSec: 30 | 60;
   wordListLabel: string;
+  /** lesson / group id of the word list (rooms made before it: none) */
+  wordListId?: string;
   words: string[];
 }): Promise<string> {
   watchServerClock();
@@ -141,6 +145,9 @@ export async function createRacerRoom(input: {
         durationSec: input.durationSec,
         targetChars: input.durationSec === 30 ? 100 : 200,
         wordListLabel: input.wordListLabel,
+        ...(input.wordListId === undefined
+          ? {}
+          : { wordListId: input.wordListId }),
         words,
         players: { [player.uid]: player },
       } satisfies RacerRoom;
@@ -156,12 +163,18 @@ export async function createRacerRoom(input: {
   throw new Error("Could not create a room. Try again.");
 }
 
-export async function joinRacerRoom(rawCode: string): Promise<string> {
+export async function joinRacerRoom(
+  rawCode: string,
+  /** why I can't join (e.g. easier than my level) */
+  check?: (room: RacerRoom) => string | undefined,
+): Promise<string> {
   watchServerClock();
   const code = rawCode.trim();
   const player = newPlayer();
   const room = readRoom(await get(roomRef(code)));
   if (room === null) throw new Error("Room not found");
+  const why = check?.(room);
+  if (why !== undefined) throw new Error(why);
   if (room.status !== "lobby") throw new Error("That race has already started");
   if (
     Object.keys(room.players ?? {}).length >= MAX_PLAYERS &&

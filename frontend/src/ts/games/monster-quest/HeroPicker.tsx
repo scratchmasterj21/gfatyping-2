@@ -79,6 +79,8 @@ export type QuestHeroes = {
   rushOpen: () => boolean;
   rushCleared: () => boolean;
   setRushCleared: () => void;
+  /** joining someone's quest: not easier than my level */
+  roomLock: (room: { difficultyLabel?: string }) => string | undefined;
   /** Hero Trials best stars per hero */
   trialStars: () => Record<string, number>;
   setTrialStars: (stars: Record<string, number>) => void;
@@ -151,6 +153,7 @@ export function useQuestHeroes(enabled: () => boolean): QuestHeroes {
         [QUEST_HEROES_KEY, getUserId()],
         (old) => (old === undefined ? old : { ...old, rushCleared: true }),
       ),
+    roomLock: lv.roomLock,
     trialStars: () => heroQuery.data?.trialStars ?? {},
     setTrialStars: (stars) =>
       queryClient.setQueryData<QuestHeroState>(

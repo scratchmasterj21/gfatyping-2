@@ -64,6 +64,25 @@ export function isMiniGameId(id: unknown): id is MiniGameId {
   );
 }
 
+/**
+ * Harder words / faster play score less for the same typist (and students
+ * can't pick easier than their lesson level), so the score counts for more
+ * on higher levels: Medium x1.25, Hard x1.5. Mirrors the frontend's
+ * game-difficulty-multiplier.ts.
+ */
+export const MINI_GAME_LEVEL_BONUS: Record<string, number> = {
+  Easy: 1,
+  Medium: 1.25,
+  Hard: 1.5,
+};
+
+/** The run's score as it counts for coins (unknown level: as it is). */
+export function levelScore(score: number, level: unknown): number {
+  const bonus =
+    typeof level === "string" ? (MINI_GAME_LEVEL_BONUS[level] ?? 1) : 1;
+  return Math.floor(score * bonus);
+}
+
 /** Coins for one run: 0 for no score, otherwise 1..MAX scaled by score. */
 export function miniGameCoins(gameId: MiniGameId, score: number): number {
   if (!Number.isFinite(score) || score <= 0) return 0;

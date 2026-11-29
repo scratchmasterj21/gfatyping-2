@@ -60,6 +60,8 @@ export type PongRoom = {
   createdAt: number;
   difficultyLabel: string;
   wordListLabel: string;
+  /** lesson / group id of the word list (rooms made before it: none) */
+  wordListId?: string;
   words: string[];
   players: Record<string, PongPlayer>;
   game?: PongGame;
@@ -110,6 +112,8 @@ export const serverNow = serverClockNow;
 export async function createPongRoom(input: {
   difficultyLabel: string;
   wordListLabel: string;
+  /** lesson / group id of the word list (rooms made before it: none) */
+  wordListId?: string;
   words: string[];
 }): Promise<string> {
   const user = currentUser();
@@ -128,6 +132,9 @@ export async function createPongRoom(input: {
         createdAt: Date.now(),
         difficultyLabel: input.difficultyLabel,
         wordListLabel: input.wordListLabel,
+        ...(input.wordListId === undefined
+          ? {}
+          : { wordListId: input.wordListId }),
         words,
         players: {
           [user.uid]: {
@@ -151,11 +158,17 @@ export async function createPongRoom(input: {
   throw new Error("Could not create a room. Try again.");
 }
 
-export async function joinPongRoom(rawCode: string): Promise<string> {
+export async function joinPongRoom(
+  rawCode: string,
+  /** why I can't join (e.g. easier than my level) */
+  check?: (room: PongRoom) => string | undefined,
+): Promise<string> {
   const code = rawCode.trim();
   const user = currentUser();
   const room = readRoom(await get(roomRef(code)));
   if (room === null) throw new Error("Room not found");
+  const why = check?.(room);
+  if (why !== undefined) throw new Error(why);
   if (room.status !== "lobby") {
     throw new Error("That match has already started");
   }

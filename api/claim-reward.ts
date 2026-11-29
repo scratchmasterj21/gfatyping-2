@@ -8,6 +8,7 @@ import { CATALOGS, OWNED_FIELD, ShopId } from "./_lib/catalogs.js";
 import {
   applyMiniGameClaim,
   isMiniGameId,
+  levelScore,
   MINI_GAME_MAX_SCORE,
   type MiniGameId,
   type MiniGameRewardState,
@@ -739,6 +740,8 @@ export default async function handler(
     pets?: unknown;
     gems?: unknown;
     job?: unknown;
+    /** word level / speed the run was played at (mini games) */
+    level?: unknown;
   };
   if (body.type === "avatarCollection") {
     const category = body.category;
@@ -808,7 +811,7 @@ export default async function handler(
     await claimMiniGame(
       auth.uid,
       body.gameId,
-      Math.floor(score),
+      levelScore(score, body.level),
       res,
       col === undefined || items === undefined
         ? undefined

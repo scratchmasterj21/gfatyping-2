@@ -48,6 +48,8 @@ export type DigRoom = {
   createdAt: number;
   difficultyLabel: string;
   wordListLabel: string;
+  /** lesson / group id of the word list (rooms made before it: none) */
+  wordListId?: string;
   words: string[];
   seed: number;
   /** server-clock ms when digging starts (after a short countdown) */
@@ -122,6 +124,8 @@ function newPlayer(user: { uid: string; name: string }): DigPlayer {
 export async function createDigRoom(input: {
   difficultyLabel: string;
   wordListLabel: string;
+  /** lesson / group id of the word list (rooms made before it: none) */
+  wordListId?: string;
   words: string[];
   world?: WorldId;
 }): Promise<string> {
@@ -141,6 +145,9 @@ export async function createDigRoom(input: {
         createdAt: Date.now(),
         difficultyLabel: input.difficultyLabel,
         wordListLabel: input.wordListLabel,
+        ...(input.wordListId === undefined
+          ? {}
+          : { wordListId: input.wordListId }),
         words,
         seed: Math.floor(Math.random() * 1_000_000_000),
         world: input.world ?? "garden",
@@ -157,11 +164,17 @@ export async function createDigRoom(input: {
   throw new Error("Could not create a room. Try again.");
 }
 
-export async function joinDigRoom(rawCode: string): Promise<string> {
+export async function joinDigRoom(
+  rawCode: string,
+  /** why I can't join (e.g. easier than my level) */
+  check?: (room: DigRoom) => string | undefined,
+): Promise<string> {
   const code = rawCode.trim();
   const user = currentUser();
   const room = readRoom(await get(roomRef(code)));
   if (room === null) throw new Error("Room not found");
+  const why = check?.(room);
+  if (why !== undefined) throw new Error(why);
   if (room.status !== "lobby") {
     throw new Error("That dig has already started");
   }

@@ -136,10 +136,13 @@ export function MiniGameShell<D extends DifficultyOption>(props: {
     if (raceRewarded) return;
     raceRewarded = true;
     props.onResult?.(score, Math.max(1, wave));
-    void claimMiniGameReward(props.gameId, score);
+    void claimMiniGameReward(props.gameId, score, {
+      level: untrack(race.room)?.difficultyLabel ?? untrack(difficulty).label,
+    });
   };
 
   const race = useScoreRace({
+    check: (room) => lv.roomLock(room),
     gameId: untrack(() => props.gameId),
     title: untrack(() => props.title),
     onStart: (room) => {
@@ -178,6 +181,7 @@ export function MiniGameShell<D extends DifficultyOption>(props: {
       durationSec: props.raceDurationSec?.(d) ?? raceLength(),
       difficultyLabel: d.label,
       wordListLabel: props.usesWordList === false ? "" : selected().label,
+      ...(props.usesWordList === false ? {} : { wordListId: selected().id }),
       words: props.usesWordList === false ? [] : await selected().getWords(),
     });
   };
@@ -209,7 +213,9 @@ export function MiniGameShell<D extends DifficultyOption>(props: {
     if (r.score > 0) sfx.finish();
     props.onResult?.(r.score, Math.max(1, r.wave));
     setClaim("pending");
-    void claimMiniGameReward(props.gameId, r.score).then(setClaim);
+    void claimMiniGameReward(props.gameId, r.score, {
+      level: untrack(difficulty).label,
+    }).then(setClaim);
   };
 
   return (

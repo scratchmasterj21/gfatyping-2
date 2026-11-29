@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   applyMiniGameClaim,
   isMiniGameId,
+  levelScore,
   MINI_GAME_MAX_COINS_PER_RUN,
   MINI_GAME_PAID_RUNS_PER_DAY,
   miniGameCoins,
@@ -74,5 +75,18 @@ describe("isMiniGameId", () => {
     expect(paid).toBe(5);
     expect(paidRunsPerDay("monster-raid")).toBe(5);
     expect(paidRunsPerDay("tower-climb")).toBe(MINI_GAME_PAID_RUNS_PER_DAY);
+  });
+});
+
+describe("mini game level bonus", () => {
+  it("Medium and Hard scores count for more coins", () => {
+    expect(levelScore(100, "Easy")).toBe(100);
+    expect(levelScore(100, "Medium")).toBe(125);
+    expect(levelScore(100, "Hard")).toBe(150);
+    expect(levelScore(100, "Turbo")).toBe(100);
+    expect(levelScore(100, undefined)).toBe(100);
+    // 120 points: 6 coins on Easy, 9 -> capped 8 on Hard
+    expect(miniGameCoins("rescue-ship", levelScore(120, "Easy"))).toBe(6);
+    expect(miniGameCoins("rescue-ship", levelScore(120, "Hard"))).toBe(8);
   });
 });
