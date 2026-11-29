@@ -37,6 +37,7 @@ export async function createFruitNinjaGame(
   words: string[],
   difficulty: GameDifficulty = FRUIT_NINJA_DIFFICULTIES[0] as GameDifficulty,
   maxWave = 0,
+  extras: { blade?: string; seed?: number } = {},
 ): Promise<Phaser.Game> {
   const PhaserLib = await import("phaser");
   const [{ BootScene }, { GameOverScene }, { GameScene }, { UIScene }] =
@@ -67,5 +68,7 @@ export async function createFruitNinjaGame(
   game.registry.set("perWaveBase", difficulty.perWaveBase);
   game.registry.set("bombChance", difficulty.bombChance);
   game.registry.set("maxWave", maxWave);
+  game.registry.set("blade", extras.blade ?? "classic");
+  if (extras.seed !== undefined) game.registry.set("seed", extras.seed);
   return game;
 }

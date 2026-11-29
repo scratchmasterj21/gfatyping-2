@@ -1,20 +1,30 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  afterChampion,
   applyDrop,
   applyTimeout,
   botColumn,
+  botTypingMs,
   cellIndex,
+  CHAMPION_STREAK,
+  championColumn,
+  championFour,
+  championReady,
   COLS,
   dropDisc,
   dropRow,
   findWin,
+  FOUR_DIFFICULTIES,
   FourState,
   fourScore,
   matchColumn,
   newMatch,
+  nextStreak,
+  NO_STREAK,
   replaceWord,
   ROWS,
+  streakTitle,
   wordsForBoard,
 } from "../../src/ts/games/four-row/four-rules";
 
@@ -193,5 +203,96 @@ describe("Tappy", () => {
         b = dropDisc(b, c, (r + c) % 2 ? "r" : "y");
     }
     expect(botColumn(b, "y", false, Math.random)).toBe(6);
+  });
+});
+
+describe("four in a row streaks + Champion Tappy", () => {
+  it("counts wins in a row; a tie keeps it, a loss ends it", () => {
+    let s = nextStreak(nextStreak(NO_STREAK, "win"), "win");
+    expect(s.cur).toBe(2);
+    s = nextStreak(s, "draw");
+    expect(s.cur).toBe(2);
+    s = nextStreak(s, "loss");
+    expect(s).toEqual({ cur: 0, best: 2, crowns: 0 });
+  });
+
+  it("opens Champion Tappy at 3 wins and gives badges every 3", () => {
+    let s = NO_STREAK;
+    for (let i = 0; i < CHAMPION_STREAK; i++) s = nextStreak(s, "win");
+    expect(championReady(s)).toBe(true);
+    expect(streakTitle(3)).toBe("Row Master");
+    expect(streakTitle(5)).toBeUndefined();
+    expect(streakTitle(99)).toBe("Four Legend");
+    expect(afterChampion(s, true).crowns).toBe(1);
+    expect(afterChampion(s, false)).toEqual(s);
+  });
+
+  it("champion is quicker and always smart, same words and time", () => {
+    for (const d of FOUR_DIFFICULTIES) {
+      const c = championFour(d);
+      expect(c.words).toBe(d.words);
+      expect(c.roundMs).toBe(d.roundMs);
+      expect(c.botSmart).toBe(1);
+      expect(botTypingMs(c, "planet", rng)).toBeLessThan(
+        botTypingMs(d, "planet", rng),
+      );
+    }
+  });
+
+  it("champion still wins first, then blocks", () => {
+    const win = boardWith([
+      [0, "y"],
+      [1, "y"],
+      [2, "y"],
+      [0, "r"],
+      [1, "r"],
+      [2, "r"],
+    ]);
+    expect(championColumn(win, "y", rng)).toBe(3);
+    const block = boardWith([
+      [0, "r"],
+      [1, "r"],
+      [2, "r"],
+    ]);
+    expect(championColumn(block, "y", rng)).toBe(3);
+  });
+
+  it("champion sets up a double threat", () => {
+    // yellow on 2 and 3 of the bottom row, 1 and 5 open both sides:
+    // dropping in 4 (or 1) makes two winning spots at once
+    const b = boardWith([
+      [2, "y"],
+      [3, "y"],
+      [2, "r"],
+      [3, "r"],
+    ]);
+    const col = championColumn(b, "y", rng);
+    expect([1, 4]).toContain(col);
+    const after = dropDisc(b, col, "y");
+    let threats = 0;
+    for (let c = 0; c < COLS; c++) {
+      if (dropRow(after, c) >= 0 && findWin(dropDisc(after, c, "y")) !== null) {
+        threats++;
+      }
+    }
+    expect(threats).toBeGreaterThanOrEqual(2);
+  });
+
+  it("champion never hands over a win", () => {
+    // red wins if anything lands on column 3, row 0 is yellow
+    const b = boardWith([
+      [3, "y"],
+      [0, "r"],
+      [0, "r"],
+      [1, "r"],
+      [1, "y"],
+      [2, "r"],
+      [2, "y"],
+      [0, "y"],
+      [1, "r"],
+      [2, "r"],
+    ]);
+    const col = championColumn(b, "y", rng);
+    expect(findWin(dropDisc(dropDisc(b, col, "y"), 3, "r"))).toBeNull();
   });
 });

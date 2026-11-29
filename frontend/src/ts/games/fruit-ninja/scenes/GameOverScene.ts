@@ -11,7 +11,8 @@ export class GameOverScene extends Scene {
     super({ key: "GameOver" });
   }
 
-  create(data: WaveEnd): void {
+  create(data: WaveEnd & { kinds?: number[] }): void {
+    this.game.events.emit("fruit-kinds", data.kinds ?? []);
     this.game.events.emit("game-result", {
       score: data.score,
       wave: data.wave,

@@ -20,6 +20,7 @@ import {
   explodeAt,
   START_LIVES,
 } from "./bomb-rules";
+import { BombArt } from "./BombArt";
 
 export type BombSeat = { name: string; uid?: string; isBot?: boolean };
 
@@ -102,6 +103,8 @@ export function WordBomb(props: {
   /** resolves true once the pass went through */
   onPass: () => Promise<boolean>;
   onTyping?: (text: string) => void;
+  /** my picked bomb look (only on my screen) */
+  look?: string;
 }): JSXElement {
   const [typed, setTyped] = createSignal("");
   const [wrong, setWrong] = createSignal(false);
@@ -263,12 +266,12 @@ export function WordBomb(props: {
             >
               <div
                 class={cn(
-                  "relative text-5xl sm:text-6xl",
+                  "relative",
                   danger() &&
                     "animate-game-shake [animation-iteration-count:infinite] motion-reduce:animate-none",
                 )}
               >
-                💣
+                <BombArt look={props.look ?? "classic"} />
                 <Show when={live()}>
                   <span class="absolute -top-3 -right-2 animate-game-twinkle text-2xl motion-reduce:animate-none">
                     ✨

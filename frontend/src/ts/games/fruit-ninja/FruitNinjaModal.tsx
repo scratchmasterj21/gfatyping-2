@@ -14,6 +14,9 @@ import type { GameOverScene } from "./scenes/GameOverScene";
 
 import { UserAvatar } from "../../components/common/UserAvatar";
 import { getAuthenticatedUser } from "../../firebase";
+import { cn } from "../../utils/cn";
+import { ArcadeShop } from "../components/ArcadeShop";
+import { DailyClassBoard } from "../components/DailyClassBoard";
 import { DifficultySegmented } from "../components/DifficultySegmented";
 import { GameModalFrame } from "../components/GameModalFrame";
 import { GameModalHeader } from "../components/GameModalHeader";
@@ -33,6 +36,9 @@ import { ScoreRaceModeSection } from "../components/score-race/ScoreRaceModeSect
 import { ScoreRaceResults } from "../components/score-race/ScoreRaceResults";
 import { useScoreRace } from "../components/score-race/use-score-race";
 import { WordListPicker } from "../components/WordListPicker";
+import { dailyDay } from "../ghost-hunter/daily-haunting";
+import { claimArcadeStars, useArcade } from "../shared/arcade-store";
+import { submitDailyBest } from "../shared/daily-board";
 import { ScoreRaceRoom } from "../shared/score-race";
 import { waveAccuracy, WaveEnd, waveStars } from "../shared/wave-result";
 import { createPickGuard, useGameLevel } from "../use-game-level";
@@ -41,10 +47,23 @@ import {
   WordListOption,
 } from "../word-defender/systems/vocab-pool";
 import {
+  DailySlicePlan,
+  dailySlicePlan,
+  getDailySliceWords,
+} from "./daily-slice";
+import {
+  DAILY_SLICE_MAX_SCORE,
+  DAILY_SLICE_WAVES,
+  dailyDifficultyIndex,
+  newBookFinds,
+} from "./fruit-rules";
+import { FruitBook } from "./FruitBook";
+import {
   createFruitNinjaGame,
   FRUIT_NINJA_DIFFICULTIES,
   GameDifficulty,
 } from "./game-config";
+import { NewBookFinds } from "./NewBookFinds";
 
 const toView = (d: WaveEnd): GameResultView => ({
   headline:
@@ -100,6 +119,25 @@ export function FruitNinjaModal(props: Props): JSXElement {
   const [phase, setPhase] = createSignal<"pick" | "loading" | "playing">(
     "pick",
   );
+  const arcade = useArcade(() => props.open);
+  const [daily, setDaily] = createSignal(false);
+  const [dailyNote, setDailyNote] = createSignal<string>();
+  const [newFinds, setNewFinds] = createSignal<number[]>([]);
+  /** Daily Slice speed: Medium, or faster if the player's level needs it. */
+  const dailyDifficulty = (): GameDifficulty =>
+    FRUIT_NINJA_DIFFICULTIES[
+      dailyDifficultyIndex(
+        FRUIT_NINJA_DIFFICULTIES.map((d) => d.label),
+        (label) => lv.speedLock({ label }) !== undefined,
+      )
+    ] as GameDifficulty;
+  /** Fruit kinds sliced this run -> new book entries (server pays coins). */
+  const recordKinds = (kinds: number[]): void => {
+    if (getAuthenticatedUser() === null) return;
+    const finds = newBookFinds(kinds, (n) => arcade.stars("fruit", n) > 0);
+    setNewFinds(finds);
+    for (const n of finds) void claimArcadeStars("fruit", n, 1);
+  };
   const [avatarVisible, setAvatarVisible] = createSignal(false);
   const [result, setResult] = createSignal<GameResultView | null>(null);
   let containerRef: HTMLDivElement | undefined;
@@ -118,6 +156,8 @@ export function FruitNinjaModal(props: Props): JSXElement {
     const onResult = props.onResult;
     const onClose = props.onClose;
     setResult(null);
+    setNewFinds([]);
+    setDailyNote(undefined);
     setPhase("playing");
     await Promise.resolve();
     if (containerRef === undefined) return;
@@ -131,7 +171,10 @@ export function FruitNinjaModal(props: Props): JSXElement {
       containerRef,
       room.words ?? [],
       usedDifficulty,
+      0,
+      { blade: arcade.look("fruit") },
     );
+    game.events.on("fruit-kinds", recordKinds);
     const live = {
       score: 0,
       wave: 1,
@@ -199,22 +242,51 @@ export function FruitNinjaModal(props: Props): JSXElement {
     setPhase("pick");
   };
 
-  const startGame = async (): Promise<void> => {
+  const startGame = async (dailyRun?: DailySlicePlan): Promise<void> => {
     const onClose = props.onClose;
     const onResult = props.onResult;
+    setResult(null);
+    setDailyNote(undefined);
+    setNewFinds([]);
     setPhase("loading");
-    const words = await selected().getWords();
+    const words =
+      dailyRun !== undefined
+        ? await getDailySliceWords(dailyRun)
+        : await selected().getWords();
     setPhase("playing");
     await Promise.resolve();
     if (containerRef === undefined) return;
-    const usedDifficulty = difficulty();
-    const usedGroup = selected().group;
-    game = await createFruitNinjaGame(containerRef, words, usedDifficulty);
+    const usedDifficulty =
+      dailyRun !== undefined ? dailyDifficulty() : difficulty();
+    const usedGroup = dailyRun?.group ?? selected().group;
+    game = await createFruitNinjaGame(
+      containerRef,
+      words,
+      usedDifficulty,
+      dailyRun !== undefined ? DAILY_SLICE_WAVES : 0,
+      { blade: arcade.look("fruit"), seed: dailyRun?.seed },
+    );
     setAvatarVisible(true);
     game.events.on("game-avatar-visible", setAvatarVisible);
+    game.events.on("fruit-kinds", recordKinds);
     game.events.on("game-result", (data: { score: number; wave: number }) => {
       setAvatarVisible(false);
       onResult?.(data.score, data.wave, usedDifficulty.label, usedGroup);
+      if (dailyRun !== undefined && data.score > 0) {
+        submitDailyBest(
+          "dailyFruit",
+          dailyRun.day,
+          Math.min(data.score, DAILY_SLICE_MAX_SCORE),
+        )
+          .then((best) =>
+            setDailyNote(
+              best
+                ? "🏆 New best for your class today!"
+                : "🗓️ Daily Slice score sent!",
+            ),
+          )
+          .catch(() => undefined);
+      }
     });
     game.events.on("game-over-screen", (d: WaveEnd) => {
       setResult(toView(d));
@@ -232,10 +304,14 @@ export function FruitNinjaModal(props: Props): JSXElement {
     setPhase("pick");
     setAvatarVisible(false);
     setResult(null);
+    setNewFinds([]);
+    setDailyNote(undefined);
   };
 
   const playAgain = (): void => {
     setResult(null);
+    setNewFinds([]);
+    setDailyNote(undefined);
     const over = game?.scene.getScene("GameOver") as GameOverScene | null;
     over?.playAgain();
   };
@@ -279,8 +355,12 @@ export function FruitNinjaModal(props: Props): JSXElement {
                 fallback={
                   <GameSetupPrimaryAction
                     disabled={!lv.ready()}
-                    text="Start game"
-                    onClick={() => void startGame()}
+                    text={daily() ? "Start Daily Slice" : "Start game"}
+                    onClick={() =>
+                      void startGame(
+                        daily() ? dailySlicePlan(dailyDay()) : undefined,
+                      )
+                    }
                   />
                 }
               >
@@ -295,16 +375,63 @@ export function FruitNinjaModal(props: Props): JSXElement {
             <GameSetupSection title="How to play" accent>
               <p class="text-em-sm text-sub">
                 Type the words on falling fruits before they hit the ground!
+                Slice fast for combos and a 🍓 Fruit Frenzy. Don&apos;t type the
+                💣 bombs - let them fall!
               </p>
             </GameSetupSection>
-            <GameSetupSection title="Speed">
-              <DifficultySegmented
-                options={FRUIT_NINJA_DIFFICULTIES}
-                lockedReason={lv.speedLock}
-                selectedLabel={difficulty().label}
-                onSelect={(d) => setDifficulty(d)}
-              />
-            </GameSetupSection>
+            <Show when={mode() === "solo"}>
+              <GameSetupSection title="Mode">
+                <div class="grid grid-cols-2 gap-2 font-kid">
+                  <button
+                    type="button"
+                    class={cn(
+                      "press-3d cursor-pointer rounded-xl p-2 text-lg font-bold",
+                      !daily()
+                        ? "bg-main text-bg"
+                        : "bg-sub-alt text-text hover:bg-text hover:text-bg",
+                    )}
+                    onClick={() => setDaily(false)}
+                  >
+                    🍉 Free play
+                  </button>
+                  <button
+                    type="button"
+                    class={cn(
+                      "press-3d cursor-pointer rounded-xl p-2 text-lg font-bold",
+                      daily()
+                        ? "bg-main text-bg"
+                        : "bg-sub-alt text-text hover:bg-text hover:text-bg",
+                    )}
+                    onClick={() => setDaily(true)}
+                  >
+                    🗓️ Daily Slice
+                  </button>
+                </div>
+                <Show when={daily()}>
+                  <div class="grid gap-2 rounded-xl bg-sub-alt p-3 font-kid text-sm text-text">
+                    <div class="font-bold">
+                      🍍 Today: {dailySlicePlan(dailyDay()).label}
+                    </div>
+                    <div class="text-xs text-sub">
+                      Same fruit for everyone today · {dailyDifficulty().label}{" "}
+                      · {DAILY_SLICE_WAVES} waves · best score wins for your
+                      class
+                    </div>
+                    <DailyClassBoard collection="dailyFruit" day={dailyDay()} />
+                  </div>
+                </Show>
+              </GameSetupSection>
+            </Show>
+            <Show when={mode() === "together" || !daily()}>
+              <GameSetupSection title="Speed">
+                <DifficultySegmented
+                  options={FRUIT_NINJA_DIFFICULTIES}
+                  lockedReason={lv.speedLock}
+                  selectedLabel={difficulty().label}
+                  onSelect={(d) => setDifficulty(d)}
+                />
+              </GameSetupSection>
+            </Show>
             <ScoreRaceModeSection
               mode={mode()}
               onModeChange={setMode}
@@ -312,13 +439,27 @@ export function FruitNinjaModal(props: Props): JSXElement {
               length={raceLength()}
               onLengthChange={setRaceLength}
             />
+            <GameSetupSection title="📖 Fruit Book">
+              <FruitBook arcade={arcade} />
+            </GameSetupSection>
             <GameSetupMore>
-              <GameSetupSection title="Word list">
-                <WordListPicker
-                  lockedReason={lv.listLock}
-                  groups={GROUPS}
-                  selectedId={selected().id}
-                  onSelect={setSelected}
+              <Show when={mode() === "together" || !daily()}>
+                <GameSetupSection title="Word list">
+                  <WordListPicker
+                    lockedReason={lv.listLock}
+                    groups={GROUPS}
+                    selectedId={selected().id}
+                    onSelect={setSelected}
+                  />
+                </GameSetupSection>
+              </Show>
+              <GameSetupSection title="🗡️ Blades">
+                <ArcadeShop
+                  game="fruit"
+                  arcade={arcade}
+                  groupDone={lv.groupDone}
+                  classicName="Classic Blade"
+                  classicEmoji="🗡️"
                 />
               </GameSetupSection>
             </GameSetupMore>
@@ -366,9 +507,10 @@ export function FruitNinjaModal(props: Props): JSXElement {
                 onPlayAgain={race.phase() === "off" ? playAgain : undefined}
                 note={
                   race.phase() === "off"
-                    ? undefined
+                    ? dailyNote()
                     : "Waiting for the others to finish…"
                 }
+                extra={<NewBookFinds finds={newFinds()} />}
                 onExit={() => props.onClose()}
               />
             )}

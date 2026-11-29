@@ -29,6 +29,7 @@ import {
   SHIP_GALAXY_REQUIRES,
   shipGalaxyPayout,
 } from "./_lib/ship-galaxy.js";
+import { ARCADE_COINS_PER_STAR, arcadeMax } from "./_lib/arcade.js";
 import { tokyoDateString } from "./_lib/time.js";
 import {
   typingQuestDepthPayout,
@@ -440,6 +441,61 @@ async function claimQuestMap(
     res.status(200).json({ stars: out, coins });
   } catch (e) {
     console.error("claim-reward (questMap) failed:", e);
+    res.status(500).json({ stars: {}, coins: 0 });
+  }
+}
+
+/**
+ * Small arcade games: save a stage's best stars (or a fruit-book find) in
+ * arcadeStars and pay ARCADE_COINS_PER_STAR for each new star. Stars 0 just
+ * reads. One transaction, at most one write.
+ */
+async function claimArcadeStars(
+  uid: string,
+  rawKey: unknown,
+  rawStars: unknown,
+  res: VercelResponse,
+): Promise<void> {
+  const key = typeof rawKey === "string" ? rawKey : "";
+  const stars = Math.floor(Number(rawStars ?? 0));
+  const max = arcadeMax(key);
+  if (!Number.isFinite(stars) || stars < 0 || (stars > 0 && stars > max)) {
+    res.status(400).json({ stars: {}, coins: 0 });
+    return;
+  }
+  const db = getAdminApp().firestore();
+  const userRef = db.collection("users").doc(uid);
+  try {
+    let out: Record<string, number> = {};
+    let coins = 0;
+    await db.runTransaction(async (tx: admin.firestore.Transaction) => {
+      const data = ((await tx.get(userRef)).data() ?? {}) as Record<
+        string,
+        unknown
+      >;
+      const old = (data["arcadeStars"] ?? {}) as Record<string, unknown>;
+      out = {};
+      coins = 0;
+      for (const [k, v] of Object.entries(old)) {
+        if (typeof v === "number") out[k] = v;
+      }
+      const before = out[key] ?? 0;
+      if (stars > before) {
+        coins = (stars - before) * ARCADE_COINS_PER_STAR;
+        out[key] = stars;
+        tx.set(
+          userRef,
+          {
+            arcadeStars: { [key]: stars },
+            coins: admin.firestore.FieldValue.increment(coins),
+          },
+          { merge: true },
+        );
+      }
+    });
+    res.status(200).json({ stars: out, coins });
+  } catch (e) {
+    console.error("claim-reward (arcadeStars) failed:", e);
     res.status(500).json({ stars: {}, coins: 0 });
   }
 }
@@ -897,6 +953,10 @@ export default async function handler(
   }
   if (body.type === "balloonStars") {
     await claimBalloonStars(auth.uid, body.wave, body.score, res);
+    return;
+  }
+  if (body.type === "arcadeStars") {
+    await claimArcadeStars(auth.uid, body.category, body.score, res);
     return;
   }
   if (body.type === "shipGalaxy") {

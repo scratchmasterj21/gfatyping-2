@@ -59,6 +59,8 @@ service cloud.firestore {
         'heroTrialStars',
         // Rescue Ship hangar parts are bought via the API
         'ownedShipParts', 'shipGalaxyStars',
+        // small arcade games: bought items and stage stars (API only)
+        'ownedArcadeItems', 'arcadeStars',
         // collections: found items and one-time chests (API only)
         'shipPets', 'digGems', 'claimedCollections',
         'championWins', 'lastChampionAt',
@@ -260,6 +262,14 @@ service cloud.firestore {
     }
 
     match /dailyShip/{day} {
+      allow read: if isDomainUser();
+      allow write: if false;
+    }
+    match /dailyFruit/{day} {
+      allow read: if isDomainUser();
+      allow write: if false;
+    }
+    match /dailyTower/{day} {
       allow read: if isDomainUser();
       allow write: if false;
     }

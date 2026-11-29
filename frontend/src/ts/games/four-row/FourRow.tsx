@@ -24,6 +24,7 @@ import {
   roundOpen,
   ROWS,
 } from "./four-rules";
+import { fourBoard, FourPiece, SPACE_STARS } from "./FourPiece";
 
 type Player = { name: string; uid?: string; isBot?: boolean };
 
@@ -108,7 +109,10 @@ export function FourRow(props: {
   me: Player;
   opponent: Player;
   onDrop: (col: number) => void;
+  /** my picked board look (only on my screen) */
+  look?: string;
 }): JSXElement {
+  const look = (): string => props.look ?? "classic";
   const [typed, setTyped] = createSignal("");
   const [wrong, setWrong] = createSignal(false);
 
@@ -276,7 +280,22 @@ export function FourRow(props: {
               }}
             </For>
           </div>
-          <div class="grid aspect-7/6 w-full grid-cols-7 gap-1 overflow-hidden rounded-2xl bg-game-blue p-1.5 shadow-[0_8px_0_rgb(0_0_0/0.3)] sm:gap-2 sm:p-2.5">
+          <div
+            class={cn(
+              "relative grid aspect-7/6 w-full grid-cols-7 gap-1 overflow-hidden rounded-2xl p-1.5 shadow-[0_8px_0_rgb(0_0_0/0.3)] sm:gap-2 sm:p-2.5",
+              fourBoard(look()).board,
+            )}
+          >
+            <Show when={look() === "space"}>
+              <For each={SPACE_STARS}>
+                {([x, y]) => (
+                  <span
+                    class="pointer-events-none absolute h-1 w-1 animate-game-twinkle rounded-full bg-game-cream motion-reduce:animate-none"
+                    style={{ left: `${x}%`, top: `${y}%` }}
+                  ></span>
+                )}
+              </For>
+            </Show>
             <For
               each={Array.from(
                 { length: ROWS * COLS },
@@ -293,22 +312,24 @@ export function FourRow(props: {
                 return (
                   <div
                     class={cn(
-                      "relative aspect-square rounded-full bg-game-night/80 shadow-[inset_0_3px_0_rgb(0_0_0/0.35)]",
+                      "relative aspect-square rounded-full shadow-[inset_0_3px_0_rgb(0_0_0/0.35)]",
+                      fourBoard(look()).hole,
                       target() === col && canType() && "bg-game-night/50",
                     )}
                   >
                     <Show when={disc() === "r" || disc() === "y"}>
                       <span
                         class={cn(
-                          "absolute inset-0 rounded-full shadow-[inset_0_-4px_0_rgb(0_0_0/0.2)]",
-                          discBg(disc()),
+                          "absolute inset-0 rounded-full",
                           isNew() &&
                             "animate-game-drop motion-reduce:animate-none",
                           winLine().has(cell) &&
                             "animate-game-pulse ring-4 ring-game-cream",
                         )}
                         style={isNew() ? { "--drop-from": dropFrom(cell) } : {}}
-                      ></span>
+                      >
+                        <FourPiece look={look()} disc={disc() ?? ""} />
+                      </span>
                     </Show>
                   </div>
                 );

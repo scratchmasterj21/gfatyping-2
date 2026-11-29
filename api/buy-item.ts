@@ -32,6 +32,8 @@ const SHOP_IDS: Set<ShopId> = new Set([
   "zoo",
   "zooDecor",
   "questHero",
+  "shipHangar",
+  "arcade",
 ]);
 
 type SideImageSet = { id?: string; price?: number };

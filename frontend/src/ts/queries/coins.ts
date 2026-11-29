@@ -25,6 +25,7 @@ const COIN_QUERY_KEYS: string[] = [
   "zooState",
   "questHeroState",
   "shipHangarState",
+  "arcadeState",
 ];
 
 export function invalidateCoinQueries(): void {

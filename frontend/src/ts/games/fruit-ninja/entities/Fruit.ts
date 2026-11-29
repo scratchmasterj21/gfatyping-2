@@ -3,6 +3,7 @@ import { Scene, GameObjects } from "phaser";
 import { hex } from "../../shared/game-palette";
 import { WordTag } from "../../shared/phaser-ui";
 import { FRUIT_KINDS } from "../art";
+import { GOLDEN_IDX } from "../fruit-rules";
 
 /** Drawn size of a fruit, px. */
 export const FRUIT_SIZE = 60;
@@ -14,6 +15,8 @@ export class Fruit extends GameObjects.Container {
   vx = 0;
   vy = 0;
   omega = 0;
+  /** part of a Fruit Frenzy: no life lost if it falls */
+  frenzy = false;
   private ring: GameObjects.Graphics;
   private tag: WordTag;
 
@@ -36,6 +39,12 @@ export class Fruit extends GameObjects.Container {
       this.ring.lineStyle(4, hex("red"), 1);
       this.ring.strokeCircle(0, 2, 34);
     } else {
+      if (typeIdx === GOLDEN_IDX) {
+        const glow = scene.add.graphics();
+        glow.fillStyle(hex("gold"), 0.35);
+        glow.fillCircle(0, 0, 42);
+        this.addAt(glow, 0);
+      }
       this.ring.fillStyle(hex("yellow"), 0.45);
       this.ring.fillCircle(0, 0, 38);
       this.ring.setVisible(false);
@@ -46,7 +55,7 @@ export class Fruit extends GameObjects.Container {
       : `fn-${FRUIT_KINDS[typeIdx % FRUIT_KINDS.length] ?? "apple"}`;
     this.add(scene.add.image(0, 0, key).setDisplaySize(FRUIT_SIZE, FRUIT_SIZE));
 
-    this.tag = new WordTag(scene, 0, -48, word, 18, isBomb ? "blush" : "cream");
+    this.tag = new WordTag(scene, 0, -48, word, 18, isBomb ? "red" : "cream");
     this.add(this.tag);
 
     if (isBomb) {

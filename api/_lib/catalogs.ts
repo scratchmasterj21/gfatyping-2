@@ -37,7 +37,8 @@ export type ShopId =
   | "zoo"
   | "zooDecor"
   | "questHero"
-  | "shipHangar";
+  | "shipHangar"
+  | "arcade";
 
 /** users/{uid} field each shop's ownership map is stored under. */
 export const OWNED_FIELD: Record<ShopId, string> = {
@@ -56,6 +57,7 @@ export const OWNED_FIELD: Record<ShopId, string> = {
   zooDecor: "ownedZooDecor",
   questHero: "ownedQuestHeroes",
   shipHangar: "ownedShipParts",
+  arcade: "ownedArcadeItems",
 };
 
 /** users/{uid} field for the "currently equipped/selected" id, if the shop has one. */
@@ -133,6 +135,34 @@ export const CATALOGS: Record<ShopId, Record<string, CatalogItem>> = {
     "up-cell": { price: 80, requiresLessonGroup: "home-row" },
     "up-hull": { price: 80, requiresLessonGroup: "top-row" },
     "up-magnet": { price: 80, requiresLessonGroup: "bottom-row" },
+  },
+  // Small arcade games: Snack Shop upgrades + decor, Tower Climb block
+  // themes, Fruit Ninja blades, Echo Keys pads, Word Bomb bombs, Four in a
+  // Row boards. Mirrors frontend games/shared/arcade-store.ts (ARCADE_ITEMS).
+  arcade: {
+    "snack-chairs": { price: 50, requiresLessonGroup: "home-row" },
+    "snack-tipjar": { price: 60, requiresLessonGroup: "top-row" },
+    "snack-bell": { price: 70, requiresLessonGroup: "bottom-row" },
+    "snack-plant": { price: 15 },
+    "snack-fishbowl": { price: 25 },
+    "snack-jukebox": { price: 35 },
+    "snack-neon": { price: 45 },
+    "tower-ice": { price: 30 },
+    "tower-lava": { price: 40 },
+    "tower-space": { price: 50 },
+    "tower-gold": { price: 60 },
+    "fruit-fire": { price: 30 },
+    "fruit-ice": { price: 30 },
+    "fruit-rainbow": { price: 50 },
+    "echo-candy": { price: 25 },
+    "echo-neon": { price: 40 },
+    "bomb-melon": { price: 25 },
+    "bomb-pumpkin": { price: 35 },
+    "bomb-star": { price: 35 },
+    "bomb-rocket": { price: 50 },
+    "four-candy": { price: 25 },
+    "four-ocean": { price: 35 },
+    "four-space": { price: 50 },
   },
   // My Zoo decorations. Mirrors frontend games/zoo/zoo-decor.ts.
   zooDecor: {

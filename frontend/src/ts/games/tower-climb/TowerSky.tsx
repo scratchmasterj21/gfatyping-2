@@ -1,4 +1,6 @@
-import { For, JSXElement } from "solid-js";
+import { For, JSXElement, Show } from "solid-js";
+
+import { cn } from "../../utils/cn";
 
 const clamp01 = (n: number): number => Math.min(1, Math.max(0, n));
 
@@ -40,7 +42,19 @@ function Cloud(props: { scale: number }): JSXElement {
  * Sky behind Tappy's tower. Day turns to sunset then a starry night as
  * Tappy climbs; clouds scroll past at half speed for a parallax feel.
  */
-export function TowerSky(props: { floor: number; camera: number }): JSXElement {
+/** Sky tint per arcade look. */
+const TINTS: Record<string, string> = {
+  ice: "bg-game-mint opacity-30",
+  lava: "bg-game-red opacity-20",
+  space: "bg-game-night opacity-45",
+  gold: "bg-game-gold opacity-20",
+};
+
+export function TowerSky(props: {
+  floor: number;
+  camera: number;
+  theme?: string;
+}): JSXElement {
   const sunset = (): number => clamp01((props.floor - 8) / 8);
   const night = (): number => clamp01((props.floor - 18) / 8);
   const cloudY = (y: number): number => {
@@ -58,6 +72,10 @@ export function TowerSky(props: { floor: number; camera: number }): JSXElement {
         class="absolute inset-0 bg-linear-to-b from-game-night to-game-dusk transition-opacity duration-1000"
         style={{ opacity: night() }}
       ></div>
+
+      <Show when={TINTS[props.theme ?? "classic"]} keyed>
+        {(tint) => <div class={cn("absolute inset-0", tint)}></div>}
+      </Show>
 
       {/* sun, then moon */}
       <div

@@ -68,6 +68,8 @@ export type MiniGamePlayProps<D> = {
   onFinish: (result: MiniGameResult) => void;
   /** live score, for the multiplayer scoreboard */
   onScore?: (score: number) => void;
+  /** together = a score race (stages/levels only count solo) */
+  mode: "solo" | "together";
 };
 
 /** Match lengths offered for games that don't time themselves. */
@@ -99,6 +101,10 @@ export function MiniGameShell<D extends DifficultyOption>(props: {
   difficultyLock?: (difficulty: D) => string | undefined;
   /** difficulty = word level (Easy/Medium/Hard words), not game speed */
   levelWords?: boolean;
+  /** extra setup (stages, shop) shown under the speed picker */
+  setup?: JSXElement;
+  /** extra lines on the result screen (stage stars, coins for stars) */
+  resultExtra?: JSXElement;
 }): JSXElement {
   const [selected, setSelected] = createSignal<WordListOption>(
     OPTIONS[0] as WordListOption,
@@ -286,6 +292,7 @@ export function MiniGameShell<D extends DifficultyOption>(props: {
                   lockedReason={lockDifficulty}
                 />
               </GameSetupSection>
+              {props.setup}
               <p class="mb-4 flex items-center gap-2 text-sm text-sub">
                 <Fa icon="fa-coins" class="text-main" />
                 Earn up to {MINI_GAME_MAX_COINS_PER_RUN} coins a game,{" "}
@@ -327,6 +334,7 @@ export function MiniGameShell<D extends DifficultyOption>(props: {
                         words: untrack(words),
                         difficulty: untrack(difficulty),
                         onFinish: finish,
+                        mode: race.phase() === "off" ? "solo" : "together",
                         onScore: (score) => {
                           if (race.phase() === "off") return;
                           raceScore = score;
@@ -382,6 +390,7 @@ export function MiniGameShell<D extends DifficultyOption>(props: {
                       )}
                     </For>
                   </div>
+                  {props.resultExtra}
                   <div
                     class="min-h-6 text-base font-semibold"
                     aria-live="polite"

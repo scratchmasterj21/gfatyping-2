@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  afterChampion,
   applyBoom,
   applyPass,
   BOMB_DIFFICULTIES,
@@ -10,12 +11,19 @@ import {
   BombState,
   bombStars,
   BOOM_PAUSE_MS,
+  botPassMs,
+  CHAMPION_STREAK,
+  championBomb,
+  championReady,
   explodeAt,
   PASS_GRACE_MS,
   fuseFor,
   newBombMatch,
   nextAlive,
+  nextStreak,
+  NO_STREAK,
   START_LIVES,
+  streakTitle,
   wordForPass,
 } from "../../src/ts/games/word-bomb/bomb-rules";
 
@@ -103,5 +111,53 @@ describe("word bomb", () => {
     expect(D.words[1]).toContain(later);
     expect(fuseFor(D, 5, rng0)).toBeLessThan(fuseFor(D, 1, rng0));
     expect(wordForPass(D, 0, rng0, easy)).not.toBe(easy);
+  });
+});
+
+describe("word bomb streaks + Champion Tappy", () => {
+  it("counts wins in a row and keeps the best", () => {
+    let s = NO_STREAK;
+    s = nextStreak(s, true);
+    s = nextStreak(s, true);
+    expect(s).toEqual({ cur: 2, best: 2, crowns: 0 });
+    s = nextStreak(s, false);
+    expect(s).toEqual({ cur: 0, best: 2, crowns: 0 });
+  });
+
+  it("opens Champion Tappy at 3 wins in a row", () => {
+    let s = NO_STREAK;
+    for (let i = 0; i < CHAMPION_STREAK - 1; i++) s = nextStreak(s, true);
+    expect(championReady(s)).toBe(false);
+    expect(championReady(nextStreak(s, true))).toBe(true);
+  });
+
+  it("gives a badge every 3 wins in a row", () => {
+    expect(streakTitle(1)).toBeUndefined();
+    expect(streakTitle(3)).toBe("Bomb Boss");
+    expect(streakTitle(4)).toBeUndefined();
+    expect(streakTitle(6)).toBe("Fuse Master");
+    expect(streakTitle(30)).toBe("Bomb Legend");
+  });
+
+  it("champion: a win adds a crown, a loss keeps the streak", () => {
+    const s = { cur: 3, best: 3, crowns: 0 };
+    expect(afterChampion(s, true)).toEqual({ cur: 3, best: 3, crowns: 1 });
+    expect(afterChampion(s, false)).toEqual(s);
+  });
+
+  it("champion bots are faster but use the same words and fuses", () => {
+    for (const d of BOMB_DIFFICULTIES) {
+      const c = championBomb(d);
+      expect(c.words).toBe(d.words);
+      expect(c.fuseMinMs).toBe(d.fuseMinMs);
+      expect(c.fuseMaxMs).toBe(d.fuseMaxMs);
+      expect(c.minHoldMs).toBe(d.minHoldMs);
+      expect(c.harderAfter).toBe(d.harderAfter);
+      expect(c.botFumble).toBeLessThan(d.botFumble);
+      const half = (): number => 0.5;
+      expect(botPassMs(c, "rocket", half)).toBeLessThan(
+        botPassMs(d, "rocket", half),
+      );
+    }
   });
 });

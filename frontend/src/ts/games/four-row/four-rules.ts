@@ -423,3 +423,86 @@ export function fourStars(s: FourState, me: Disc): number {
   if (s.wins[me] > 0) return 2;
   return s.drops[me] > 0 ? 1 : 0;
 }
+
+// ---------------- win streaks + Champion Tappy (solo) ----------------
+
+/** Solo match wins in a row on one word level, kept per device. */
+export type FourStreak = { cur: number; best: number; crowns: number };
+export const NO_STREAK: FourStreak = { cur: 0, best: 0, crowns: 0 };
+/** Wins in a row that open Champion Tappy (and each badge step). */
+export const CHAMPION_STREAK = 3;
+export const FOUR_TITLES = ["Row Master", "Connect Captain", "Four Legend"];
+
+/** After a normal solo match; a tie keeps the streak going. */
+export function nextStreak(
+  s: FourStreak,
+  outcome: "win" | "loss" | "draw",
+): FourStreak {
+  if (outcome === "draw") return s;
+  const cur = outcome === "win" ? s.cur + 1 : 0;
+  return { ...s, cur, best: Math.max(s.best, cur) };
+}
+
+/** Beating Champion Tappy adds a crown; losing doesn't break the streak. */
+export const afterChampion = (s: FourStreak, won: boolean): FourStreak =>
+  won ? { ...s, crowns: s.crowns + 1 } : s;
+
+/** A badge for every 3 wins in a row (3, 6, 9...). */
+export function streakTitle(
+  cur: number,
+  titles: string[] = FOUR_TITLES,
+): string | undefined {
+  if (cur <= 0 || cur % CHAMPION_STREAK !== 0) return undefined;
+  const tier = Math.min(cur / CHAMPION_STREAK, titles.length) - 1;
+  return titles[tier];
+}
+
+export const championReady = (s: FourStreak): boolean =>
+  s.cur >= CHAMPION_STREAK;
+
+/** Champion Tappy: same words and round time, a quicker, always-smart bot. */
+export function championFour(d: FourDifficulty): FourDifficulty {
+  return {
+    ...d,
+    botThinkMs: Math.round(d.botThinkMs * 0.55),
+    botCharMs: Math.round(d.botCharMs * 0.7),
+    botSmart: 1,
+  };
+}
+
+/**
+ * Champion Tappy's column: win, block, never hand over a win, then go for
+ * the drop that sets up the most winning spots (double threats), middle
+ * first.
+ */
+export function championColumn(
+  board: string,
+  disc: Disc,
+  rng: () => number,
+): number {
+  const open = Array.from({ length: COLS }, (_, c) => c).filter(
+    (c) => dropRow(board, c) >= 0,
+  );
+  if (open.length === 0) return -1;
+  const them = otherDisc(disc);
+  const win = winningCols(board, disc)[0];
+  if (win !== undefined) return win;
+  const block = winningCols(board, them)[0];
+  if (block !== undefined) return block;
+  const safe = open.filter(
+    (c) => winningCols(dropDisc(board, c, disc), them).length === 0,
+  );
+  const choices = safe.length > 0 ? safe : open;
+  let best = choices[0] as number;
+  let bestScore = -Infinity;
+  for (const c of choices) {
+    const after = dropDisc(board, c, disc);
+    const score =
+      winningCols(after, disc).length * 10 - Math.abs(c - 3) + rng() * 0.5;
+    if (score > bestScore) {
+      best = c;
+      bestScore = score;
+    }
+  }
+  return best;
+}

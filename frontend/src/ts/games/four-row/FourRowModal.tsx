@@ -13,6 +13,7 @@ import { UserAvatar } from "../../components/common/UserAvatar";
 import { getAuthenticatedUser } from "../../firebase";
 import { showErrorNotification } from "../../states/notifications";
 import { getSnapshot } from "../../states/snapshot";
+import { ArcadeShop } from "../components/ArcadeShop";
 import { DifficultySegmented } from "../components/DifficultySegmented";
 import { GameHowTo } from "../components/GameHowTo";
 import { GameModalFrame } from "../components/GameModalFrame";
@@ -23,12 +24,16 @@ import {
   GameResultOverlay,
   GameResultView,
 } from "../components/GameResultOverlay";
+import { GameSetupMore } from "../components/GameSetupMore";
 import { GameSetupPrimaryAction } from "../components/GameSetupPrimaryAction";
 import { GameSetupSection } from "../components/GameSetupSection";
 import { InviteClassmates } from "../components/InviteClassmates";
 import { SoloTogetherToggle } from "../components/SoloTogetherToggle";
+import { StreakOutcome, StreakResult } from "../components/StreakResult";
+import { StreakSetup } from "../components/StreakSetup";
 import { claimMiniGameReward, MiniGameClaim } from "../mini/mini-game-reward";
 import { sfx } from "../mini/mini-sounds";
+import { useArcade } from "../shared/arcade-store";
 import { createPickGuard, useGameLevel } from "../use-game-level";
 import {
   createFourRoom,
@@ -44,9 +49,14 @@ import {
   timeoutFourRound,
 } from "./four-multiplayer";
 import {
+  afterChampion,
   applyDrop,
   applyTimeout,
   botColumn,
+  CHAMPION_STREAK,
+  championColumn,
+  championFour,
+  championReady,
   botTypingMs,
   Disc,
   FOUR_DIFFICULTIES,
@@ -57,7 +67,10 @@ import {
   fourStars,
   LATE_GRACE_MS,
   newMatch,
+  nextStreak,
+  streakTitle,
 } from "./four-rules";
+import { fourStreakFor, loadFourStreaks, saveFourStreak } from "./four-streaks";
 import { FourRow } from "./FourRow";
 
 type Phase = "pick" | "lobby" | "playing" | "result";
@@ -96,6 +109,21 @@ export function FourRowModal(props: {
   const [now, setNow] = createSignal(Date.now());
   const [result, setResult] = createSignal<GameResultView | null>(null);
   const [claim, setClaim] = createSignal<MiniGameClaim | "pending">("pending");
+  const arcade = useArcade(() => props.open);
+
+  // solo win streaks + Champion Tappy (this device only)
+  const [streaks, setStreaks] = createSignal(loadFourStreaks());
+  const [championPick, setChampionPick] = createSignal(false);
+  const [championMatch, setChampionMatch] = createSignal(false);
+  const [streakOutcome, setStreakOutcome] = createSignal<StreakOutcome | null>(
+    null,
+  );
+  const streak = (): ReturnType<typeof fourStreakFor> =>
+    fourStreakFor(streaks(), difficulty().label);
+  const canChampion = (): boolean => championReady(streak());
+  /** Tappy's speed/smarts: Champion is quicker, words and time stay the same */
+  const botDifficulty = (): FourDifficulty =>
+    championMatch() ? championFour(difficulty()) : difficulty();
   let resultTimer: ReturnType<typeof setTimeout> | undefined;
 
   // solo
@@ -126,6 +154,16 @@ export function FourRowModal(props: {
     const score = fourScore(g, myDisc);
     const won = g.matchWinner === myDisc;
     if (won) sfx.finish();
+    const champ = untrack(championMatch);
+    setStreakOutcome(
+      untrack(mode) === "solo"
+        ? untrack(() =>
+            recordStreak(
+              won ? "win" : g.matchWinner === "draw" ? "draw" : "loss",
+            ),
+          )
+        : null,
+    );
     // score and coins now: a Back tap during the pause used to cancel them
     props.onResult?.(score);
     setClaim("pending");
@@ -136,7 +174,9 @@ export function FourRowModal(props: {
       resultTimer = undefined;
       setResult({
         headline: won
-          ? "You win! 🔴🟡"
+          ? champ
+            ? "You beat Champion Tappy! 👑"
+            : "You win! 🔴🟡"
           : g.matchWinner === "draw"
             ? "It's a tie!"
             : "Good game!",
@@ -168,6 +208,25 @@ export function FourRowModal(props: {
   };
 
   // ---------------- solo vs Tappy ----------------
+  const recordStreak = (outcome: "win" | "loss" | "draw"): StreakOutcome => {
+    const label = difficulty().label;
+    const before = streak();
+    const champion = championMatch();
+    const won = outcome === "win";
+    const after = champion
+      ? afterChampion(before, won)
+      : nextStreak(before, outcome);
+    setStreaks(saveFourStreak(label, after));
+    return {
+      streak: after,
+      before: before.cur,
+      won,
+      draw: outcome === "draw",
+      champion,
+      ...(!champion && won ? { title: streakTitle(after.cur) } : {}),
+    };
+  };
+
   const setSolo = (next: FourState): void => {
     playSounds(untrack(soloGame), next, "r");
     setSoloGame(next);
@@ -180,7 +239,12 @@ export function FourRowModal(props: {
   const scheduleBot = (g: FourState): void => {
     clearTimeout(botTimer);
     if (g.over || g.moved[TAPPY]) return;
-    const d = difficulty();
+    const d = botDifficulty();
+    const champ = championMatch();
+    const pickCol = (board: string): number =>
+      champ
+        ? championColumn(board, TAPPY, Math.random)
+        : botColumn(board, TAPPY, Math.random() < d.botSmart, Math.random);
     const firstPick = botColumn(g.board, TAPPY, true, Math.random);
     const typingMs = botTypingMs(d, g.words[firstPick] ?? "word", Math.random);
     if (typingMs > g.roundMs) return; // too slow this round: Tappy misses
@@ -190,12 +254,7 @@ export function FourRowModal(props: {
       const cur = untrack(soloGame);
       if (cur === null || `${cur.boardNo}-${cur.round}` !== key) return;
       // look again: react to the player's piece if it already landed
-      const col = botColumn(
-        cur.board,
-        TAPPY,
-        Math.random() < d.botSmart,
-        Math.random,
-      );
+      const col = pickCol(cur.board);
       const next = applyDrop(cur, TAPPY, col, pool(), Date.now(), Math.random);
       if (next !== null) setSolo(next);
     }, wait);
@@ -229,10 +288,12 @@ export function FourRowModal(props: {
     clearTimeout(resultTimer);
   });
 
-  const startSolo = (): void => {
+  const startSolo = (champion = championPick() && canChampion()): void => {
     clearTimeout(resultTimer);
     resultTimer = undefined;
     setResult(null);
+    setStreakOutcome(null);
+    setChampionMatch(champion);
     const d = difficulty();
     setSoloGame(newMatch(d.words, d.roundMs, Date.now(), Math.random));
     setNow(Date.now());
@@ -355,8 +416,12 @@ export function FourRowModal(props: {
     void leaveRoom();
   };
   createEffect(() => {
-    if (!props.open) untrack(reset);
-    else setMode(props.initialMode ?? "solo");
+    if (!props.open) {
+      untrack(reset);
+    } else {
+      setMode(props.initialMode ?? "solo");
+      setStreaks(loadFourStreaks());
+    }
   });
   onCleanup(() => void leaveRoom());
 
@@ -388,8 +453,12 @@ export function FourRowModal(props: {
                 fallback={
                   <GameSetupPrimaryAction
                     disabled={!lv.ready()}
-                    text="Play Tappy"
-                    onClick={startSolo}
+                    text={
+                      championPick() && canChampion()
+                        ? "Play Champion Tappy 👑"
+                        : "Play Tappy"
+                    }
+                    onClick={() => startSolo()}
                   />
                 }
               >
@@ -442,6 +511,25 @@ export function FourRowModal(props: {
                 onSelect={(d) => setDifficulty(() => d)}
               />
             </GameSetupSection>
+            <Show when={mode() === "solo"}>
+              <StreakSetup
+                streak={streak()}
+                needed={CHAMPION_STREAK}
+                champion={championPick() && canChampion()}
+                onChampion={setChampionPick}
+              />
+            </Show>
+            <GameSetupMore>
+              <GameSetupSection title="Shop">
+                <ArcadeShop
+                  game="four"
+                  arcade={arcade}
+                  groupDone={lv.groupDone}
+                  classicName="Classic Board"
+                  classicEmoji="🔴"
+                />
+              </GameSetupSection>
+            </GameSetupMore>
           </GamePickLayout>
         </Show>
 
@@ -526,12 +614,16 @@ export function FourRowModal(props: {
                 me={{ name: myName(), uid: me() }}
                 opponent={
                   mode() === "solo"
-                    ? { name: "Tappy", isBot: true }
+                    ? {
+                        name: championMatch() ? "Champion Tappy" : "Tappy",
+                        isBot: true,
+                      }
                     : opponent()
                 }
                 onDrop={(col) =>
                   mode() === "solo" ? dropSolo(col) : dropTogether(col)
                 }
+                look={arcade.look("four")}
               />
             )}
           </Show>
@@ -540,7 +632,21 @@ export function FourRowModal(props: {
               <GameResultOverlay
                 result={r()}
                 note={claimNote(claim())}
-                onPlayAgain={mode() === "solo" ? startSolo : undefined}
+                onPlayAgain={mode() === "solo" ? () => startSolo() : undefined}
+                extra={
+                  <Show when={streakOutcome()}>
+                    {(o) => (
+                      <StreakResult
+                        outcome={o()}
+                        canChallenge={!championMatch() && canChampion()}
+                        onChallenge={() => {
+                          setChampionPick(true);
+                          startSolo(true);
+                        }}
+                      />
+                    )}
+                  </Show>
+                }
                 onExit={() => props.onClose()}
               />
             )}

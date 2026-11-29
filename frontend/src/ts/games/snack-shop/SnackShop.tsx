@@ -1,5 +1,6 @@
 import {
   createEffect,
+  createMemo,
   createSignal,
   For,
   JSXElement,
@@ -25,19 +26,29 @@ import {
   SnackKind,
 } from "./snack-art";
 import {
+  customerPatience,
+  dayGoalText,
+  dayProgress,
+  dayStars,
   initialSnack,
+  isBusyHour,
   isRushHour,
   makeOrder,
+  makeVipOrder,
   MAX_STRIKES,
   pickRandom,
+  rollVip,
+  snackDay,
   SnackDifficulty,
   snackIsOver,
-  snackOnMiss,
+  snackOnLeave,
   snackOnServe,
+  snackPerks,
   SnackState,
   snackStars,
 } from "./snack-rules";
 import { SnackCustomer } from "./SnackCustomer";
+import { SnackDecor } from "./SnackDecor";
 import { SnackIcon } from "./SnackIcon";
 
 type Customer = {
@@ -46,6 +57,16 @@ type Customer = {
   snack: SnackKind;
   shirt: string;
   order: string;
+  vip: boolean;
+};
+
+export type SnackShopProps = MiniGamePlayProps<SnackDifficulty> & {
+  /** shop day (stage), null/undefined = free shift */
+  day?: number | null;
+  /** owned upgrade / decor keys */
+  perks?: string[];
+  /** final shift state, called right before onFinish */
+  onShift?: (s: SnackState) => void;
 };
 
 const SHIRTS = ["blue", "purple", "green", "yellow", "red", "pink"].map(game);
@@ -60,20 +81,42 @@ const HEARTS = [
 ];
 
 /** Serve hungry customers by typing their orders before they give up. */
-export function SnackShop(p: MiniGamePlayProps<SnackDifficulty>): JSXElement {
+export function SnackShop(p: SnackShopProps): JSXElement {
   const settings = untrack(() => p.difficulty);
+  // days and score perks are solo only (fair multiplayer); decor always shows
+  const solo = untrack(() => p.mode === "solo");
+  const day = solo ? untrack(() => snackDay(p.day)) : undefined;
+  const owned = untrack(() => snackPerks(p.perks ?? []));
+  const perks = solo
+    ? owned
+    : { ...owned, chairs: false, tipjar: false, bell: false };
+  const startedAt = Date.now();
+  const busyNow = (): boolean =>
+    isBusyHour(day, (Date.now() - startedAt) / 1000, settings.seconds);
   const words = untrack(() =>
     shuffled(p.words.length > 0 ? p.words : ["cake", "pie", "tea"]),
   );
 
   let nextId = 0;
-  const newCustomer = (): Customer => ({
-    id: nextId++,
-    animal: pickRandom(ANIMALS, Math.random),
-    snack: pickRandom(SNACK_KINDS, Math.random),
-    shirt: pickRandom(SHIRTS, Math.random),
-    order: makeOrder(words, settings.maxWords, Math.random),
-  });
+  const newCustomer = (): Customer => {
+    const vip = rollVip(day, nextId, Math.random);
+    return {
+      id: nextId++,
+      animal: pickRandom(ANIMALS, Math.random),
+      snack: pickRandom(SNACK_KINDS, Math.random),
+      shirt: pickRandom(SHIRTS, Math.random),
+      order: vip
+        ? makeVipOrder(words, settings.maxWords, Math.random)
+        : makeOrder(words, settings.maxWords, Math.random),
+      vip,
+    };
+  };
+  const patienceFor = (c: Customer): number =>
+    customerPatience(settings.patience, {
+      chairs: perks.chairs,
+      busy: busyNow(),
+      vip: c.vip,
+    });
 
   const [state, setState] = createSignal<SnackState>(initialSnack());
   // live score for the multiplayer scoreboard
@@ -84,6 +127,9 @@ export function SnackShop(p: MiniGamePlayProps<SnackDifficulty>): JSXElement {
     newCustomer(),
   ]);
   const [servedAt, setServedAt] = createSignal(Date.now());
+  const [patienceSec, setPatienceSec] = createSignal(
+    untrack(() => patienceFor(current())),
+  );
   const [patience, setPatience] = createSignal(1);
   const [typed, setTyped] = createSignal("");
   const [wrong, setWrong] = createSignal(false);
@@ -108,11 +154,20 @@ export function SnackShop(p: MiniGamePlayProps<SnackDifficulty>): JSXElement {
     finished = true;
     clearInterval(patienceTimer);
     const s = state();
+    p.onShift?.(s);
+    const dayStar = day === undefined ? 0 : dayStars(day, s);
     p.onFinish({
       score: s.score,
       wave: Math.max(1, s.served),
-      headline: s.served >= 10 ? "Shop superstar!" : "Shop closed!",
-      stars: snackStars(s.served),
+      headline:
+        day === undefined
+          ? s.served >= 10
+            ? "Shop superstar!"
+            : "Shop closed!"
+          : dayStar > 0
+            ? `Day ${day.n} done!`
+            : `Day ${day.n} - try again!`,
+      stars: day === undefined ? snackStars(s.served) : dayStar,
       stats: [
         { label: "customers served", value: String(s.served) },
         { label: "best rush", value: String(s.bestCombo) },
@@ -123,13 +178,26 @@ export function SnackShop(p: MiniGamePlayProps<SnackDifficulty>): JSXElement {
   };
 
   const timer = useCountdown(settings.seconds, end);
+  const busy = createMemo(() =>
+    isBusyHour(day, settings.seconds - timer.remaining(), settings.seconds),
+  );
+  createEffect((was: boolean) => {
+    const now = busy();
+    if (now && !was) {
+      flash("Busy hour!");
+      sfx.great();
+    }
+    return now;
+  }, false);
 
   const nextCustomer = (happy: boolean): void => {
     setLeaving({ c: current(), happy });
     timers.push(setTimeout(() => setLeaving(null), 650));
     const [head, ...rest] = queue();
-    setCurrent(head ?? newCustomer());
+    const next = head ?? newCustomer();
+    setCurrent(next);
     setQueue([...rest, newCustomer()]);
+    setPatienceSec(patienceFor(next));
     setServedAt(Date.now());
     setPatience(1);
     setTyped("");
@@ -138,11 +206,20 @@ export function SnackShop(p: MiniGamePlayProps<SnackDifficulty>): JSXElement {
 
   const patienceTimer = setInterval(() => {
     if (finished) return;
-    const left = 1 - (Date.now() - servedAt()) / (settings.patience * 1000);
+    const left = 1 - (Date.now() - servedAt()) / (patienceSec() * 1000);
     setPatience(Math.max(0, left));
     if (left <= 0) {
-      const next = snackOnMiss(state());
+      const leave = snackOnLeave(state(), perks.bell);
+      const next = leave.state;
       setState(next);
+      if (leave.cameBack) {
+        // service bell: same customer, fresh patience
+        flash("Ding! They came back");
+        sfx.good();
+        setServedAt(Date.now());
+        setPatience(1);
+        return;
+      }
       flash(`The ${current().animal} got tired of waiting!`);
       sfx.bad();
       if (snackIsOver(next)) {
@@ -169,10 +246,16 @@ export function SnackShop(p: MiniGamePlayProps<SnackDifficulty>): JSXElement {
     setTyped(value);
     if (value === order) {
       const before = state();
-      const after = snackOnServe(before, order, patience());
+      const after = snackOnServe(before, order, patience(), {
+        vip: current().vip,
+        tipjar: perks.tipjar,
+      });
       setState(after);
       setPop({ id: after.served, text: `+${after.score - before.score}` });
-      if (!isRushHour(before) && isRushHour(after)) {
+      if (current().vip) {
+        flash(`VIP served! x3`);
+        sfx.great();
+      } else if (!isRushHour(before) && isRushHour(after)) {
         flash("Rush hour! x2");
         sfx.great();
       } else {
@@ -283,12 +366,27 @@ export function SnackShop(p: MiniGamePlayProps<SnackDifficulty>): JSXElement {
             class="absolute left-1/2 flex w-[min(22rem,80%)] -translate-x-1/2 flex-col items-center"
             style={{ bottom: `${COUNTER - 16}px` }}
           >
-            <div class="relative mb-2 w-full max-w-xs animate-game-pop rounded-double bg-game-cloud px-4 pt-3 pb-3.5 text-center shadow-[0_6px_0_rgb(43_33_64/0.18)] motion-reduce:animate-none">
+            <div
+              class={cn(
+                "relative mb-2 w-full max-w-xs animate-game-pop rounded-double bg-game-cloud px-4 pt-3 pb-3.5 text-center shadow-[0_6px_0_rgb(43_33_64/0.18)] motion-reduce:animate-none",
+                c.vip && "ring-4 ring-game-gold",
+              )}
+            >
               <div class="flex items-center justify-center gap-2">
                 <SnackIcon kind={c.snack} size={36} />
-                <span class="text-sm font-bold text-game-ink/60">
-                  {SNACK_NAMES[c.snack]} order
-                </span>
+                <Show
+                  when={c.vip}
+                  fallback={
+                    <span class="text-sm font-bold text-game-ink/60">
+                      {SNACK_NAMES[c.snack]} order
+                    </span>
+                  }
+                >
+                  <span class="rounded-full bg-game-gold px-2.5 py-0.5 text-sm font-bold text-game-ink">
+                    <Fa icon="fa-crown" class="mr-1" />
+                    VIP order x3
+                  </span>
+                </Show>
               </div>
               <div
                 class={cn(
@@ -315,7 +413,15 @@ export function SnackShop(p: MiniGamePlayProps<SnackDifficulty>): JSXElement {
               {/* bubble tail */}
               <span class="absolute -bottom-2.5 left-1/2 h-5 w-5 -translate-x-1/2 rotate-45 bg-game-cloud"></span>
             </div>
-            <div class="w-40 animate-game-enter motion-reduce:animate-none sm:w-48">
+            <div class="relative w-40 animate-game-enter motion-reduce:animate-none sm:w-48">
+              <Show when={c.vip}>
+                <span
+                  class="absolute -top-3 left-1/2 z-[1] -translate-x-1/2 -rotate-6 text-4xl text-game-gold [filter:drop-shadow(0_3px_0_rgb(43_33_64/0.35))]"
+                  aria-hidden="true"
+                >
+                  <Fa icon="fa-crown" />
+                </span>
+              </Show>
               <SnackCustomer
                 animal={c.animal}
                 mood={moodFor(patience())}
@@ -328,6 +434,7 @@ export function SnackShop(p: MiniGamePlayProps<SnackDifficulty>): JSXElement {
       </Show>
 
       <Counter />
+      <SnackDecor perks={perks} counter={COUNTER} />
 
       {/* points pop */}
       <Show when={pop()} keyed>
@@ -361,6 +468,34 @@ export function SnackShop(p: MiniGamePlayProps<SnackDifficulty>): JSXElement {
             <Fa icon="fa-bolt" class="mr-1.5" />
             {rush() ? "Rush hour x2" : `Combo ${state().combo}`}
           </span>
+          <Show when={day} keyed>
+            {(d) => (
+              <span
+                class={cn(
+                  "rounded-full px-3 py-1 shadow-[0_3px_0_rgb(43_33_64/0.2)]",
+                  dayProgress(d, state()) >= d.target
+                    ? "bg-game-green text-game-ink"
+                    : "bg-game-cream",
+                )}
+                title={dayGoalText(d)}
+              >
+                <Fa icon="fa-flag-checkered" class="mr-1.5" />
+                Day {d.n}: {Math.min(dayProgress(d, state()), d.target)}/
+                {d.target}
+                {d.goal === "points"
+                  ? " pts"
+                  : d.goal === "rush"
+                    ? " streak"
+                    : ""}
+              </span>
+            )}
+          </Show>
+          <Show when={busy()}>
+            <span class="animate-game-pulse rounded-full bg-game-red px-3 py-1 text-game-cream shadow-[0_3px_0_rgb(43_33_64/0.2)] motion-reduce:animate-none">
+              <Fa icon="fa-clock" class="mr-1.5" />
+              Busy hour!
+            </span>
+          </Show>
           <span
             class="rounded-full bg-game-cream px-3 py-1 shadow-[0_3px_0_rgb(43_33_64/0.2)]"
             aria-label={`${MAX_STRIKES - state().strikes} ${MAX_STRIKES - state().strikes === 1 ? "chance" : "chances"} left`}

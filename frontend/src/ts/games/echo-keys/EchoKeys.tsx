@@ -23,8 +23,11 @@ import {
   echoOnMistake,
   echoOnRoundWin,
   EchoState,
+  EchoLevel,
   echoStars,
+  echoStreakBonus,
   initialEcho,
+  levelStars,
   makeSequence,
 } from "./echo-rules";
 
@@ -47,10 +50,24 @@ const noteIndex = (key: string): number => {
 
 type Phase = "watch" | "turn" | "pause";
 
+export type EchoKeysProps = MiniGamePlayProps<EchoDifficulty> & {
+  /** finger level (solo only); null = free play */
+  level?: EchoLevel | null;
+  /** pad look: "classic" | "candy" | "neon" */
+  look?: string;
+  /** level run over: stars earned (0-3) */
+  onLevelDone?: (stars: number) => void;
+};
+
 /** Watch Tappy's key pattern, then repeat it from memory. */
-export function EchoKeys(p: MiniGamePlayProps<EchoDifficulty>): JSXElement {
+export function EchoKeys(p: EchoKeysProps): JSXElement {
   const settings = untrack(() => p.difficulty);
-  const keySet = new Set(settings.keys);
+  const level = untrack(() => p.level ?? null);
+  const look = untrack(() => p.look ?? "classic");
+  // a level keeps the difficulty's show speed but uses its own keys
+  const keys = level?.keys ?? settings.keys;
+  const keySet = new Set(keys);
+  const maxLength = level?.lengths[2] ?? MAX_LENGTH;
 
   const [state, setState] = createSignal<EchoState>(initialEcho());
   // live score for the multiplayer scoreboard
@@ -90,14 +107,23 @@ export function EchoKeys(p: MiniGamePlayProps<EchoDifficulty>): JSXElement {
     if (finished) return;
     finished = true;
     const s = state();
+    const stars =
+      level === null ? echoStars(s.longest) : levelStars(level, s.longest);
+    if (level !== null) p.onLevelDone?.(stars);
     p.onFinish({
       score: s.score,
       wave: Math.max(1, s.rounds),
-      headline: won ? "Memory master!" : "Great remembering!",
-      stars: echoStars(s.longest),
+      headline:
+        level !== null && won
+          ? "Level cleared!"
+          : won
+            ? "Memory master!"
+            : "Great remembering!",
+      stars,
       stats: [
         { label: "patterns repeated", value: String(s.rounds) },
         { label: "longest pattern", value: String(s.longest) },
+        { label: "best streak", value: String(s.bestStreak) },
         { label: "lives left", value: String(Math.max(0, s.lives)) },
         { label: "points", value: String(s.score) },
       ],
@@ -105,7 +131,7 @@ export function EchoKeys(p: MiniGamePlayProps<EchoDifficulty>): JSXElement {
   };
 
   const playRound = (length: number): void => {
-    const seq = makeSequence(settings.keys, length, Math.random);
+    const seq = makeSequence(keys, length, Math.random);
     setSequence(seq);
     setProgress(0);
     setPhase("watch");
@@ -151,10 +177,13 @@ export function EchoKeys(p: MiniGamePlayProps<EchoDifficulty>): JSXElement {
         const won = echoOnRoundWin(state());
         setState(won);
         setPhase("pause");
-        setMessage("Great memory!");
+        const bonus = echoStreakBonus(won.streak);
+        setMessage(
+          bonus > 0 ? `${won.streak} in a row! +${bonus}` : "Great memory!",
+        );
         setSweep((n) => n + 1);
         timers.push(setTimeout(() => sfx.great(), 200));
-        if (won.longest >= MAX_LENGTH) {
+        if (won.longest >= maxLength) {
           endingWith = true;
           timers.push(setTimeout(() => end(true), 700));
         } else {
@@ -199,6 +228,29 @@ export function EchoKeys(p: MiniGamePlayProps<EchoDifficulty>): JSXElement {
             <Fa icon="fa-music" class="mr-1.5 text-game-purple" />
             Pattern {state().length}
           </span>
+          <Show when={level}>
+            {(l) => (
+              <span class="rounded-full bg-game-cream px-3 py-1 shadow-[0_3px_0_rgb(0_0_0/0.3)]">
+                <Fa icon="fa-flag" class="mr-1.5 text-game-blue" />
+                Level {l().n}:{" "}
+                <span class="text-game-gold">
+                  {"★".repeat(levelStars(l(), state().longest))}
+                </span>
+                <span class="text-game-ink/25">
+                  {"★".repeat(3 - levelStars(l(), state().longest))}
+                </span>
+              </span>
+            )}
+          </Show>
+          <Show when={state().streak >= 2}>
+            <span
+              class="animate-game-pop rounded-full bg-game-orange px-3 py-1 text-game-ink shadow-[0_3px_0_rgb(0_0_0/0.3)] motion-reduce:animate-none"
+              aria-label={`${state().streak} clean rounds in a row`}
+            >
+              <Fa icon="fa-fire" class="mr-1.5 text-game-red" />
+              {state().streak} in a row
+            </span>
+          </Show>
           <span
             class="rounded-full bg-game-cream px-3 py-1 shadow-[0_3px_0_rgb(0_0_0/0.3)]"
             aria-label={`${state().lives} ${state().lives === 1 ? "life" : "lives"} left`}
@@ -280,6 +332,7 @@ export function EchoKeys(p: MiniGamePlayProps<EchoDifficulty>): JSXElement {
                             }}
                           >
                             <EchoKey
+                              look={look}
                               letter={key}
                               color={fingerColor(key)}
                               active={keySet.has(key)}
@@ -322,8 +375,52 @@ export function EchoKeys(p: MiniGamePlayProps<EchoDifficulty>): JSXElement {
   );
 }
 
+/** Key colours per pad look; `color` is the finger colour. */
+function padStyle(
+  look: string,
+  color: string,
+  glowing: boolean,
+): { bg?: string; text?: string; shadow: string; border?: string } {
+  const ledge = `color-mix(in srgb, ${color} 70%, black)`;
+  if (look === "candy") {
+    return glowing
+      ? {
+          bg: color,
+          text: "var(--color-game-cream)",
+          shadow: `0 1px 0 ${ledge}, 0 0 22px 8px var(--color-game-pink)`,
+        }
+      : {
+          bg: `color-mix(in srgb, ${color} 35%, white)`,
+          text: "var(--color-game-ink)",
+          shadow: `0 5px 0 color-mix(in srgb, var(--color-game-pink) 70%, black)`,
+        };
+  }
+  if (look === "neon") {
+    return glowing
+      ? {
+          bg: color,
+          text: "var(--color-game-night)",
+          shadow: `0 0 10px 2px ${color}, 0 0 36px 12px ${color}`,
+          border: color,
+        }
+      : {
+          bg: "var(--color-game-night)",
+          text: color,
+          shadow: `0 0 8px 0 ${color}, inset 0 0 6px 0 ${color}`,
+          border: color,
+        };
+  }
+  return glowing
+    ? {
+        bg: color,
+        shadow: `0 1px 0 color-mix(in srgb, ${color} 60%, black), 0 0 24px 6px ${color}`,
+      }
+    : { shadow: `0 5px 0 ${ledge}` };
+}
+
 /** A chunky keycap with a finger-coloured ledge that glows when lit. */
 function EchoKey(props: {
+  look: string;
   letter: string;
   color: string;
   active: boolean;
@@ -333,25 +430,29 @@ function EchoKey(props: {
   ripple: number | null;
 }): JSXElement {
   const glowing = (): boolean => props.lit && props.good;
+  const pad = (): ReturnType<typeof padStyle> =>
+    padStyle(props.look, props.color, glowing());
+  const wrong = (): boolean => props.lit && !props.good;
   return (
     <div
       class={cn(
-        "relative flex h-11 w-[1.6rem] items-center justify-center rounded-xl font-mono text-base font-bold uppercase transition-[transform,background-color,box-shadow] duration-100 xs:w-9 xs:text-lg sm:h-14 sm:w-12 sm:text-xl",
+        "relative flex h-11 w-[1.6rem] items-center justify-center font-mono text-base font-bold uppercase transition-[transform,background-color,box-shadow] duration-100 xs:w-9 xs:text-lg sm:h-14 sm:w-12 sm:text-xl",
+        props.look === "candy" ? "rounded-2xl" : "rounded-xl",
+        props.look === "neon" && "border-2",
         props.active ? "opacity-100" : "opacity-30",
         glowing()
           ? "translate-y-1 text-game-cream"
           : "bg-game-cream text-game-ink",
-        props.lit &&
-          !props.good &&
+        wrong() &&
           "translate-y-1 animate-game-shake bg-game-red text-game-cream motion-reduce:animate-none",
         props.hint &&
           "animate-game-pulse outline-4 outline-offset-2 outline-game-gold motion-reduce:animate-none",
       )}
       style={{
-        "background-color": glowing() ? props.color : undefined,
-        "box-shadow": glowing()
-          ? `0 1px 0 color-mix(in srgb, ${props.color} 60%, black), 0 0 24px 6px ${props.color}`
-          : `0 5px 0 color-mix(in srgb, ${props.color} 70%, black)`,
+        "background-color": wrong() ? undefined : pad().bg,
+        color: wrong() ? undefined : pad().text,
+        "border-color": pad().border,
+        "box-shadow": pad().shadow,
       }}
     >
       {props.letter}
@@ -362,7 +463,10 @@ function EchoKey(props: {
       <Show when={props.ripple} keyed>
         {(_id) => (
           <span
-            class="pointer-events-none absolute inset-0 animate-game-ripple rounded-xl border-4 motion-reduce:hidden"
+            class={cn(
+              "pointer-events-none absolute inset-0 animate-game-ripple border-4 motion-reduce:hidden",
+              props.look === "candy" ? "rounded-2xl" : "rounded-xl",
+            )}
             style={{
               "border-color": props.good
                 ? props.color

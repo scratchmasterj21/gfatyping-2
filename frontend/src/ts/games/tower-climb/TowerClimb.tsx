@@ -20,11 +20,17 @@ import { MiniTypingInput } from "../mini/MiniTypingInput";
 import { TimeBar } from "../mini/TimeBar";
 import {
   CRACKS_TO_SLIDE,
+  CHECKPOINT_EVERY,
   initialTower,
+  isWobblyFloor,
+  longWords,
+  stageTarget,
   TowerDifficulty,
   towerOnTypo,
   towerOnWord,
   towerScore,
+  TowerStage,
+  towerStageStars,
   towerStars,
   TowerState,
 } from "./tower-rules";
@@ -48,23 +54,50 @@ const SPARKLES = Array.from({ length: 8 }, (_, i) => {
   return { dx: `${Math.cos(a) * 56}px`, dy: `${Math.sin(a) * 56}px` };
 });
 
+export type TowerClimbProps = MiniGamePlayProps<TowerDifficulty> & {
+  /** stage goal + twists (undefined = free climb / daily) */
+  stage?: TowerStage;
+  /** arcade look */
+  theme?: string;
+  /** Daily Climb: words in the shared order (no shuffle) */
+  daily?: boolean;
+  /** the run is over (before onFinish) */
+  onRun?: (s: TowerState) => void;
+};
+
 /** Tappy climbs a candy keycap tower: each correct word is one block up. */
-export function TowerClimb(p: MiniGamePlayProps<TowerDifficulty>): JSXElement {
+export function TowerClimb(p: TowerClimbProps): JSXElement {
   const settings = untrack(() => p.difficulty);
-  const pool = shuffled(
-    untrack(() => (p.words.length > 0 ? p.words : ["tap", "key", "jump"])),
+  const stage = untrack(() => p.stage);
+  const slideFloors = settings.slideFloors + (stage?.extraSlide ?? 0);
+  const cracksToSlide = stage?.cracks ?? CRACKS_TO_SLIDE;
+  const goal =
+    stage === undefined ? undefined : stageTarget(stage, settings.seconds);
+  const words = untrack(() =>
+    p.words.length > 0 ? p.words : ["tap", "key", "jump"],
   );
+  const pool = untrack(() => p.daily) === true ? words : shuffled(words);
+  const longPool = shuffled(longWords(words));
   let cursor = 0;
-  const nextWord = (): string => {
+  let longCursor = 0;
+  type BlockWord = { text: string; wobbly: boolean };
+  /** the word for `floor`; wobbly stages use a long word every 5th floor */
+  const nextWord = (floor: number): BlockWord => {
+    if (stage?.wobbly === true && isWobblyFloor(floor)) {
+      const w = longPool[longCursor % longPool.length] as string;
+      longCursor++;
+      return { text: w, wobbly: true };
+    }
     const w = pool[cursor % pool.length] as string;
     cursor++;
-    return w;
+    return { text: w, wobbly: false };
   };
 
   const [state, setState] = createSignal<TowerState>(initialTower());
   // live score for the multiplayer scoreboard
   createEffect(() => p.onScore?.(towerScore(state())));
-  const [word, setWord] = createSignal(nextWord());
+  const [block, setBlock] = createSignal(nextWord(1));
+  const word = (): string => block().text;
   const [typed, setTyped] = createSignal("");
   const [wordClean, setWordClean] = createSignal(true);
   const [wrong, setWrong] = createSignal(false);
@@ -111,11 +144,23 @@ export function TowerClimb(p: MiniGamePlayProps<TowerDifficulty>): JSXElement {
     if (finished) return;
     finished = true;
     const s = state();
+    p.onRun?.(s);
+    const reached = goal !== undefined && s.highest >= goal;
     p.onFinish({
       score: towerScore(s),
       wave: Math.max(1, s.highest),
-      headline: s.highest >= 20 ? "Sky high!" : "Nice climb!",
-      stars: towerStars(s.highest, settings.seconds),
+      headline:
+        goal === undefined
+          ? s.highest >= 20
+            ? "Sky high!"
+            : "Nice climb!"
+          : reached
+            ? "Stage clear!"
+            : "So close - try again!",
+      stars:
+        goal === undefined
+          ? towerStars(s.highest, settings.seconds)
+          : towerStageStars(s, goal),
       stats: [
         { label: "highest floor", value: String(s.highest) },
         { label: "words", value: String(s.words) },
@@ -140,7 +185,16 @@ export function TowerClimb(p: MiniGamePlayProps<TowerDifficulty>): JSXElement {
         const jumped = after.floor - before.floor;
         setHop((n) => n + 1);
         setPop({ id: hop(), text: `+${jumped}` });
-        if (jumped === 2) {
+        if (
+          goal !== undefined &&
+          before.highest < goal &&
+          after.highest >= goal
+        ) {
+          flash("🚩 Goal! Keep climbing!");
+          setSparkle((n) => n + 1);
+          briefMood("cheer");
+          sfx.great();
+        } else if (jumped === 2) {
           flash("Double jump!");
           setSparkle((n) => n + 1);
           briefMood("cheer");
@@ -148,7 +202,7 @@ export function TowerClimb(p: MiniGamePlayProps<TowerDifficulty>): JSXElement {
         } else {
           sfx.good();
         }
-        setWord(nextWord());
+        setBlock(nextWord(after.floor + 1));
         setTyped("");
         setWordClean(true);
       }
@@ -159,10 +213,14 @@ export function TowerClimb(p: MiniGamePlayProps<TowerDifficulty>): JSXElement {
     if (wordClean()) {
       setWordClean(false);
       const before = state();
-      const r = towerOnTypo(before, settings.slideFloors);
+      const r = towerOnTypo(before, slideFloors, cracksToSlide);
       setState(r.state);
       if (r.slid) {
-        flash("Whoops - Tappy slid down!");
+        flash(
+          r.saved
+            ? "🚩 The checkpoint caught Tappy!"
+            : "Whoops - Tappy slid down!",
+        );
         const floors: number[] = [];
         for (let f = r.state.floor + 1; f <= before.floor; f++) floors.push(f);
         setFallen((x) => ({ id: x.id + 1, floors }));
@@ -194,7 +252,7 @@ export function TowerClimb(p: MiniGamePlayProps<TowerDifficulty>): JSXElement {
 
   return (
     <div class="relative h-full overflow-hidden font-kid">
-      <TowerSky floor={state().floor} camera={camera()} />
+      <TowerSky floor={state().floor} camera={camera()} theme={p.theme} />
 
       {/* the world: ground + tower, scrolled by the camera */}
       <div
@@ -229,6 +287,17 @@ export function TowerClimb(p: MiniGamePlayProps<TowerDifficulty>): JSXElement {
                   </div>
                 </Show>
 
+                <Show when={goal !== undefined && state().highest < goal}>
+                  <div
+                    class="absolute inset-x-4 border-t-4 border-dashed border-game-red"
+                    style={{ bottom: `${blockBottom(goal ?? 0) + 44}px` }}
+                  >
+                    <span class="absolute -top-4 left-0 rounded-full bg-game-red px-2.5 py-0.5 text-xs font-bold text-game-cream">
+                      🚩 goal {goal}
+                    </span>
+                  </div>
+                </Show>
+
                 <For each={builtFloors()}>
                   {(f) => {
                     const drop = f > untrack(() => placedFrom);
@@ -242,6 +311,8 @@ export function TowerClimb(p: MiniGamePlayProps<TowerDifficulty>): JSXElement {
                       >
                         <TowerBlock
                           floor={f}
+                          theme={p.theme}
+                          checkpoint={f % CHECKPOINT_EVERY === 0}
                           cracks={f === state().floor ? state().cracks : 0}
                           class={
                             drop
@@ -249,8 +320,8 @@ export function TowerClimb(p: MiniGamePlayProps<TowerDifficulty>): JSXElement {
                               : undefined
                           }
                         />
-                        <Show when={f % 10 === 0}>
-                          <MilestoneFlag floor={f} />
+                        <Show when={f % CHECKPOINT_EVERY === 0 || f === goal}>
+                          <MilestoneFlag floor={f} goal={f === goal} />
                         </Show>
                       </div>
                     );
@@ -274,7 +345,7 @@ export function TowerClimb(p: MiniGamePlayProps<TowerDifficulty>): JSXElement {
                               "--spin": f % 2 === 0 ? "-30deg" : "30deg",
                             }}
                           >
-                            <TowerBlock floor={f} cracks={3} />
+                            <TowerBlock floor={f} cracks={3} theme={p.theme} />
                           </div>
                         </div>
                       )}
@@ -332,10 +403,17 @@ export function TowerClimb(p: MiniGamePlayProps<TowerDifficulty>): JSXElement {
                   style={{ bottom: `${floatBottom()}px` }}
                 >
                   <div class="animate-game-bob motion-reduce:animate-none">
+                    <Show when={block().wobbly}>
+                      <span class="absolute -top-6 left-1/2 -translate-x-1/2 rounded-full bg-game-orange px-2 py-0.5 text-xs font-bold text-game-cream">
+                        wobbly!
+                      </span>
+                    </Show>
                     <TowerBlock
                       floor={state().floor + 1}
+                      theme={p.theme}
                       class={cn(
                         "outline-4 outline-offset-2 outline-game-cloud/70",
+                        block().wobbly && "-rotate-2",
                         wrong() && "outline-game-red",
                       )}
                     >
@@ -360,16 +438,23 @@ export function TowerClimb(p: MiniGamePlayProps<TowerDifficulty>): JSXElement {
             <Fa icon="fa-building" class="mr-1.5 text-game-purple" />
             Floor {state().floor}
           </span>
+          <Show when={goal}>
+            {(t) => (
+              <span class="rounded-full bg-game-cream px-3 py-1 shadow-[0_3px_0_rgb(43_33_64/0.2)]">
+                🚩 {state().highest >= t() ? "Goal!" : `Goal ${t()}`}
+              </span>
+            )}
+          </Show>
           <span class="rounded-full bg-game-cream px-3 py-1 shadow-[0_3px_0_rgb(43_33_64/0.2)]">
             <Fa icon="fa-fire" class="mr-1.5 text-game-orange" />
             Streak {state().streak}
           </span>
           <span
             class="flex items-center gap-1 rounded-full bg-game-cream px-3 py-1 shadow-[0_3px_0_rgb(43_33_64/0.2)]"
-            aria-label={`${state().cracks} of ${CRACKS_TO_SLIDE} cracks`}
+            aria-label={`${state().cracks} of ${cracksToSlide} cracks`}
           >
             Cracks
-            <For each={Array.from({ length: CRACKS_TO_SLIDE }, (_, i) => i)}>
+            <For each={Array.from({ length: cracksToSlide }, (_, i) => i)}>
               {(i) => (
                 <span
                   class={cn(
@@ -461,13 +546,20 @@ function Flower(props: { color: string }): JSXElement {
   );
 }
 
-/** Waving flag planted on every 10th floor. */
-function MilestoneFlag(props: { floor: number }): JSXElement {
+/** Checkpoint flag on every 10th floor: slides stop here. */
+function MilestoneFlag(props: { floor: number; goal?: boolean }): JSXElement {
   return (
     <div class="absolute bottom-1 left-full ml-2 flex items-start">
       <span class="h-14 w-1.5 rounded-full bg-game-ink/70"></span>
-      <span class="mt-0.5 origin-left animate-game-wave rounded-r-md bg-game-red px-2 py-1 text-xs font-bold text-game-cream motion-reduce:animate-none">
-        {props.floor}
+      <span
+        class={cn(
+          "mt-0.5 origin-left animate-game-wave rounded-r-md px-2 py-1 text-xs font-bold motion-reduce:animate-none",
+          props.goal === true
+            ? "bg-game-red text-game-cream"
+            : "bg-game-gold text-game-ink",
+        )}
+      >
+        🚩 {props.floor}
       </span>
     </div>
   );

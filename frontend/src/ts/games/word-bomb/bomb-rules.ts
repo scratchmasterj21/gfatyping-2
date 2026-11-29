@@ -321,3 +321,48 @@ export function bombStars(s: BombState, id: string): number {
   if (place <= Math.ceil(s.order.length / 2)) return 2;
   return (s.totalPasses[id] ?? 0) > 0 ? 1 : 0;
 }
+
+// ---------------- win streaks + Champion Tappy (solo) ----------------
+
+/** Solo wins in a row on one word level, kept per device. */
+export type BombStreak = { cur: number; best: number; crowns: number };
+export const NO_STREAK: BombStreak = { cur: 0, best: 0, crowns: 0 };
+/** Wins in a row that open Champion Tappy (and each badge step). */
+export const CHAMPION_STREAK = 3;
+export const BOMB_TITLES = ["Bomb Boss", "Fuse Master", "Bomb Legend"];
+
+/** After a normal solo match. Champion matches use `afterChampion`. */
+export function nextStreak(s: BombStreak, won: boolean): BombStreak {
+  const cur = won ? s.cur + 1 : 0;
+  return { ...s, cur, best: Math.max(s.best, cur) };
+}
+
+/** Beating Champion Tappy adds a crown; losing doesn't break the streak. */
+export const afterChampion = (s: BombStreak, won: boolean): BombStreak =>
+  won ? { ...s, crowns: s.crowns + 1 } : s;
+
+/** A badge for every 3 wins in a row (3, 6, 9...). */
+export function streakTitle(
+  cur: number,
+  titles: string[] = BOMB_TITLES,
+): string | undefined {
+  if (cur <= 0 || cur % CHAMPION_STREAK !== 0) return undefined;
+  const tier = Math.min(cur / CHAMPION_STREAK, titles.length) - 1;
+  return titles[tier];
+}
+
+export const championReady = (s: BombStreak): boolean =>
+  s.cur >= CHAMPION_STREAK;
+
+/**
+ * Champion Tappy: same words and fuses, only the bots get quicker and
+ * almost never fumble.
+ */
+export function championBomb(d: BombDifficulty): BombDifficulty {
+  return {
+    ...d,
+    botThinkMs: Math.round(d.botThinkMs * 0.6),
+    botCharMs: Math.round(d.botCharMs * 0.7),
+    botFumble: d.botFumble * 0.25,
+  };
+}

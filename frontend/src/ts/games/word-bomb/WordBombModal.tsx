@@ -13,6 +13,7 @@ import { UserAvatar } from "../../components/common/UserAvatar";
 import { getAuthenticatedUser } from "../../firebase";
 import { showErrorNotification } from "../../states/notifications";
 import { getSnapshot } from "../../states/snapshot";
+import { ArcadeShop } from "../components/ArcadeShop";
 import { DifficultySegmented } from "../components/DifficultySegmented";
 import { GameHowTo } from "../components/GameHowTo";
 import { GameModalFrame } from "../components/GameModalFrame";
@@ -23,12 +24,16 @@ import {
   GameResultOverlay,
   GameResultView,
 } from "../components/GameResultOverlay";
+import { GameSetupMore } from "../components/GameSetupMore";
 import { GameSetupPrimaryAction } from "../components/GameSetupPrimaryAction";
 import { GameSetupSection } from "../components/GameSetupSection";
 import { InviteClassmates } from "../components/InviteClassmates";
 import { SoloTogetherToggle } from "../components/SoloTogetherToggle";
+import { StreakOutcome, StreakResult } from "../components/StreakResult";
+import { StreakSetup } from "../components/StreakSetup";
 import { claimMiniGameReward, MiniGameClaim } from "../mini/mini-game-reward";
 import { sfx } from "../mini/mini-sounds";
+import { useArcade } from "../shared/arcade-store";
 import { createPickGuard, useGameLevel } from "../use-game-level";
 import {
   boomBomb,
@@ -57,11 +62,18 @@ import {
   bombStars,
   BOOM_PAUSE_MS,
   botPassMs,
+  CHAMPION_STREAK,
+  afterChampion,
+  championBomb,
+  championReady,
   explodeAt,
+  nextStreak,
+  streakTitle,
   PASS_GRACE_MS,
   MAX_BOMB_PLAYERS,
   newBombMatch,
 } from "./bomb-rules";
+import { bombStreakFor, loadBombStreaks, saveBombStreak } from "./bomb-streaks";
 import { BombSeat, WordBomb } from "./WordBomb";
 
 type Phase = "pick" | "lobby" | "playing" | "result";
@@ -109,6 +121,21 @@ export function WordBombModal(props: {
   const [now, setNow] = createSignal(Date.now());
   const [result, setResult] = createSignal<GameResultView | null>(null);
   const [claim, setClaim] = createSignal<MiniGameClaim | "pending">("pending");
+  const arcade = useArcade(() => props.open);
+
+  // solo win streaks + Champion Tappy (this device only)
+  const [streaks, setStreaks] = createSignal(loadBombStreaks());
+  const [championPick, setChampionPick] = createSignal(false);
+  const [championMatch, setChampionMatch] = createSignal(false);
+  const [streakOutcome, setStreakOutcome] = createSignal<StreakOutcome | null>(
+    null,
+  );
+  const streak = (): ReturnType<typeof bombStreakFor> =>
+    bombStreakFor(streaks(), difficulty().label);
+  const canChampion = (): boolean => championReady(streak());
+  /** bots' speed: Champion Tappy is quicker, words and fuses stay the same */
+  const botDifficulty = (): BombDifficulty =>
+    championMatch() ? championBomb(difficulty()) : difficulty();
   let resultTimer: ReturnType<typeof setTimeout> | undefined;
 
   // solo
@@ -146,6 +173,12 @@ export function WordBombModal(props: {
     const score = bombScore(g, me);
     const place = bombPlace(g, me);
     if (place === 1) sfx.finish();
+    const champ = untrack(championMatch);
+    setStreakOutcome(
+      untrack(mode) === "solo"
+        ? untrack(() => recordStreak(place === 1))
+        : null,
+    );
     // score and coins now: a Back tap during the pause used to cancel them
     props.onResult?.(score);
     setClaim("pending");
@@ -155,7 +188,12 @@ export function WordBombModal(props: {
     resultTimer = setTimeout(() => {
       resultTimer = undefined;
       setResult({
-        headline: place === 1 ? "You win! 💣" : `You came ${ordinal(place)}!`,
+        headline:
+          place === 1
+            ? champ
+              ? "You beat Champion Tappy! 👑"
+              : "You win! 💣"
+            : `You came ${ordinal(place)}!`,
         score,
         stars: bombStars(g, me),
         stats: [
@@ -182,6 +220,23 @@ export function WordBombModal(props: {
   };
 
   // ---------------- solo vs Tappy bots ----------------
+  const recordStreak = (won: boolean): StreakOutcome => {
+    const label = difficulty().label;
+    const before = streak();
+    const champion = championMatch();
+    const after = champion
+      ? afterChampion(before, won)
+      : nextStreak(before, won);
+    setStreaks(saveBombStreak(label, after));
+    return {
+      streak: after,
+      before: before.cur,
+      won,
+      champion,
+      ...(!champion && won ? { title: streakTitle(after.cur) } : {}),
+    };
+  };
+
   const setSolo = (next: BombState): void => {
     playSounds(untrack(soloGame), next, ME);
     setSoloGame(next);
@@ -201,7 +256,7 @@ export function WordBombModal(props: {
         const g = untrack(soloGame);
         if (g === null || g.over || g.holder === ME) return;
         const startAt = Math.max(Date.now(), g.roundStartAt);
-        const ms = botPassMs(difficulty(), g.word, Math.random);
+        const ms = botPassMs(botDifficulty(), g.word, Math.random);
         setBotPlan({ seq: g.seq, startAt, ms });
         botTimer = setTimeout(
           () => {
@@ -237,10 +292,12 @@ export function WordBombModal(props: {
     clearTimeout(resultTimer);
   });
 
-  const startSolo = (): void => {
+  const startSolo = (champion = championPick() && canChampion()): void => {
     clearTimeout(resultTimer);
     resultTimer = undefined;
     setResult(null);
+    setStreakOutcome(null);
+    setChampionMatch(champion);
     const order = [
       ME,
       ...BOMB_BOTS.slice(0, botCount().count).map((b) => b.id),
@@ -399,8 +456,12 @@ export function WordBombModal(props: {
     void leaveRoom();
   };
   createEffect(() => {
-    if (!props.open) untrack(reset);
-    else setMode(props.initialMode ?? "solo");
+    if (!props.open) {
+      untrack(reset);
+    } else {
+      setMode(props.initialMode ?? "solo");
+      setStreaks(loadBombStreaks());
+    }
   });
   onCleanup(() => void leaveRoom());
 
@@ -414,7 +475,16 @@ export function WordBombModal(props: {
       return {
         [ME]: { name: myName(), uid: uid() },
         ...Object.fromEntries(
-          BOMB_BOTS.map((b) => [b.id, { name: b.name, isBot: true }]),
+          BOMB_BOTS.map((b) => [
+            b.id,
+            {
+              name:
+                championMatch() && b.id === "bot-tappy"
+                  ? "Champion Tappy"
+                  : b.name,
+              isBot: true,
+            },
+          ]),
         ),
       };
     }
@@ -449,8 +519,12 @@ export function WordBombModal(props: {
                 fallback={
                   <GameSetupPrimaryAction
                     disabled={!lv.ready()}
-                    text="Play Tappy"
-                    onClick={startSolo}
+                    text={
+                      championPick() && canChampion()
+                        ? "Play Champion Tappy 👑"
+                        : "Play Tappy"
+                    }
+                    onClick={() => startSolo()}
                   />
                 }
               >
@@ -510,6 +584,25 @@ export function WordBombModal(props: {
                 onSelect={(d) => setDifficulty(() => d)}
               />
             </GameSetupSection>
+            <Show when={mode() === "solo"}>
+              <StreakSetup
+                streak={streak()}
+                needed={CHAMPION_STREAK}
+                champion={championPick() && canChampion()}
+                onChampion={setChampionPick}
+              />
+            </Show>
+            <GameSetupMore>
+              <GameSetupSection title="Shop">
+                <ArcadeShop
+                  game="bomb"
+                  arcade={arcade}
+                  groupDone={lv.groupDone}
+                  classicName="Classic Bomb"
+                  classicEmoji="💣"
+                />
+              </GameSetupSection>
+            </GameSetupMore>
           </GamePickLayout>
         </Show>
 
@@ -595,6 +688,7 @@ export function WordBombModal(props: {
                 holderTyped={holderTyped()}
                 onPass={passNow}
                 onTyping={shareMyTyping}
+                look={arcade.look("bomb")}
               />
             )}
           </Show>
@@ -603,7 +697,21 @@ export function WordBombModal(props: {
               <GameResultOverlay
                 result={r()}
                 note={claimNote(claim())}
-                onPlayAgain={mode() === "solo" ? startSolo : undefined}
+                onPlayAgain={mode() === "solo" ? () => startSolo() : undefined}
+                extra={
+                  <Show when={streakOutcome()}>
+                    {(o) => (
+                      <StreakResult
+                        outcome={o()}
+                        canChallenge={!championMatch() && canChampion()}
+                        onChallenge={() => {
+                          setChampionPick(true);
+                          startSolo(true);
+                        }}
+                      />
+                    )}
+                  </Show>
+                }
                 onExit={() => props.onClose()}
               />
             )}
