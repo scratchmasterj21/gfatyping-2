@@ -5,9 +5,10 @@ import { currentWeekId } from "../../ape/firestore/leaderboards";
 import { getDb } from "../../firebase";
 
 /**
- * Weekly Monster Quest class times: one small doc per week
- * (weeklyQuest/{week}), written by api/save-game-result.ts.
+ * Weekly Monster Quest and Boss Rush class times: one small doc per week
+ * (weeklyQuest/{week}, bossRush/{week}), written by api/save-game-result.ts.
  */
+export type ClassBoardId = "weeklyQuest" | "bossRush";
 
 export type WeeklyClassTime = {
   classId: string;
@@ -18,8 +19,11 @@ export type WeeklyClassTime = {
 export const questWeek = (): number => currentWeekId(0);
 
 /** Fastest classes first. */
-export async function getWeeklyBoard(week: number): Promise<WeeklyClassTime[]> {
-  const snap = await getDoc(doc(getDb(), "weeklyQuest", String(week)));
+export async function getWeeklyBoard(
+  week: number,
+  id: ClassBoardId = "weeklyQuest",
+): Promise<WeeklyClassTime[]> {
+  const snap = await getDoc(doc(getDb(), id, String(week)));
   const classes = (snap.data()?.["classes"] ?? {}) as Record<
     string,
     { ms?: unknown; name?: unknown }
@@ -38,10 +42,11 @@ export async function getWeeklyBoard(week: number): Promise<WeeklyClassTime[]> {
 export async function submitWeeklyTime(
   week: number,
   ms: number,
+  id: ClassBoardId = "weeklyQuest",
 ): Promise<boolean> {
   const res = await callApi<{ ok: boolean; best?: boolean }>(
     "/api/save-game-result",
-    { weeklyQuest: { week, ms: Math.round(ms) } },
+    { [id]: { week, ms: Math.round(ms) } },
   );
   return res.best === true;
 }

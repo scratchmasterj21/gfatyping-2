@@ -30,7 +30,12 @@ export type QuestHeroState = {
   owned: HeroClass[];
   /** Adventure Map: stage id -> best stars (1-3) */
   mapStars: Record<string, number>;
+  /** Boss Rush cleared once (the 🏆 Boss Slayer title) */
+  rushCleared: boolean;
 };
+
+/** Boss Rush first clear. Mirrors BOSS_RUSH_CHEST in api/claim-reward.ts. */
+export const BOSS_RUSH_CHEST = 50;
 
 const BOUGHT: HeroClass[] = HERO_SETS.flatMap((s) => s.heroes);
 
@@ -47,6 +52,7 @@ export function questHeroStateFromDoc(
     coins: (data?.["coins"] as number | undefined) ?? 0,
     owned: BOUGHT.filter((h) => raw[h] === true),
     mapStars,
+    rushCleared: data?.["bossRushCleared"] === true,
   };
 }
 
@@ -126,6 +132,24 @@ export async function claimQuestMapStage(
     return result;
   } catch (e) {
     console.error("Failed to save a map stage:", e);
+    return null;
+  }
+}
+
+/** Boss Rush first clear: the one-time chest (server checks All Keys). */
+export async function claimBossRush(): Promise<{
+  claimed: boolean;
+  coins: number;
+} | null> {
+  try {
+    const result = await callApi<{ claimed: boolean; coins: number }>(
+      "/api/claim-reward",
+      { type: "bossRush" },
+    );
+    if (result.coins > 0) invalidateCoinQueries();
+    return result;
+  } catch (e) {
+    console.error("Failed to claim the Boss Rush chest:", e);
     return null;
   }
 }

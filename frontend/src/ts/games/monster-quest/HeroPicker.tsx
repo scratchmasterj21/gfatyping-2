@@ -69,6 +69,10 @@ export type QuestHeroes = {
   mapStars: () => Record<string, number>;
   /** after a stage claim: the server's saved stars */
   setMapStars: (stars: Record<string, number>) => void;
+  /** Boss Rush: open after All Keys (staff: always) */
+  rushOpen: () => boolean;
+  rushCleared: () => boolean;
+  setRushCleared: () => void;
 };
 
 /** Owned heroes, coins, lesson unlocks and the teacher switch (all cached). */
@@ -79,7 +83,7 @@ export function useQuestHeroes(enabled: () => boolean): QuestHeroes {
     queryFn: async () => {
       const uid = getUserId();
       return uid === null
-        ? { coins: 0, owned: [], mapStars: {} }
+        ? { coins: 0, owned: [], mapStars: {}, rushCleared: false }
         : getQuestHeroState(uid);
     },
     enabled: enabled() && isAuthenticated(),
@@ -124,6 +128,13 @@ export function useQuestHeroes(enabled: () => boolean): QuestHeroes {
           old === undefined
             ? old
             : { ...old, mapStars: { ...old.mapStars, ...stars } },
+      ),
+    rushOpen: () => lv.groupDone("all-keys"),
+    rushCleared: () => heroQuery.data?.rushCleared === true,
+    setRushCleared: () =>
+      queryClient.setQueryData<QuestHeroState>(
+        [QUEST_HEROES_KEY, getUserId()],
+        (old) => (old === undefined ? old : { ...old, rushCleared: true }),
       ),
     buy: (itemId, label) => {
       void guardedBuy(itemId, async () => {

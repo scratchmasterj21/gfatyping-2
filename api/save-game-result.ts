@@ -73,7 +73,12 @@ export default async function handler(
   }
   const weeklyBody = (req.body as { weeklyQuest?: unknown }).weeklyQuest;
   if (weeklyBody !== undefined) {
-    await saveWeeklyQuest(auth.uid, weeklyBody, res);
+    await saveWeeklyQuest(auth.uid, weeklyBody, res, "weeklyQuest");
+    return;
+  }
+  const rushBody = (req.body as { bossRush?: unknown }).bossRush;
+  if (rushBody !== undefined) {
+    await saveWeeklyQuest(auth.uid, rushBody, res, "bossRush");
     return;
   }
 
@@ -269,6 +274,8 @@ async function saveWeeklyQuest(
   uid: string,
   raw: unknown,
   res: VercelResponse,
+  /** weeklyQuest, or bossRush for the Boss Rush class times */
+  collection: "weeklyQuest" | "bossRush",
 ): Promise<void> {
   const body = (raw ?? {}) as { week?: unknown; ms?: unknown };
   const week = Number(body.week);
@@ -302,7 +309,7 @@ async function saveWeeklyQuest(
   }
   const name =
     typeof user?.name === "string" ? user.name.slice(0, 40) : "Student";
-  const ref = db.collection("weeklyQuest").doc(String(week));
+  const ref = db.collection(collection).doc(String(week));
   try {
     const best = await db.runTransaction(
       async (tx: admin.firestore.Transaction) => {

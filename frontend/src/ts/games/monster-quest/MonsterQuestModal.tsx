@@ -40,7 +40,11 @@ import { sfx } from "../mini/mini-sounds";
 import { AdventureMap, nextMapStage } from "./AdventureMap";
 import { HERO_ART } from "./hero-art";
 import { HeroPicker, useQuestHeroes } from "./HeroPicker";
-import { claimQuestMapStage, QUEST_LEVEL_STEPS } from "./quest-heroes";
+import {
+  claimBossRush,
+  claimQuestMapStage,
+  QUEST_LEVEL_STEPS,
+} from "./quest-heroes";
 import { stageById, stageOpen, stageSetup, stageStars } from "./quest-map";
 import {
   closeTimedOut,
@@ -80,6 +84,8 @@ import {
   runQuest,
   START_PAUSE_MS,
   TIMEOUT_POWER,
+  RUSH_DIFFICULTY,
+  rushPlan,
   WEEKLY_DIFFICULTY,
   weeklyPlan,
 } from "./quest-rules";
@@ -130,6 +136,9 @@ export function MonsterQuestModal(props: {
   const weekly = (): boolean => kind() === "weekly";
   /** Adventure Map stage (solo only) */
   const map = (): boolean => kind() === "map" && mode() === "solo";
+  /** Boss Rush (solo only, opens after All Keys) */
+  const rush = (): boolean => kind() === "rush" && mode() === "solo";
+  const [chestNote, setChestNote] = createSignal<string>();
   const [stageId, setStageId] = createSignal<string>();
   /** my typing this quest, for the results */
   let typing = { chars: 0, ms: 0, errors: 0 };
@@ -150,6 +159,7 @@ export function MonsterQuestModal(props: {
   const wordsNote = (): string => {
     if (weekly()) return `🗓️ Weekly quest · ${WEEKLY_DIFFICULTY} words`;
     if (map()) return "🗺️ Words from the stage's lesson";
+    if (rush()) return `👑 Boss Rush · ${RUSH_DIFFICULTY} words`;
     const level = difficulty().label;
     if (staff()) return `📚 ${level} words`;
     if (heroes.levelByTeacher()) {
@@ -169,7 +179,9 @@ export function MonsterQuestModal(props: {
   });
   // the map is solo only
   createEffect(() => {
-    if (mode() === "together" && kind() === "map") setKind("free");
+    if (mode() === "together" && (kind() === "map" || kind() === "rush")) {
+      setKind("free");
+    }
   });
   // on the map, start on the next stage to play
   createEffect(() => {
@@ -440,6 +452,32 @@ export function MonsterQuestModal(props: {
         : stageStars(st.won, st.heroes);
     const clearMs = clock() - startAt();
     setWeeklyNote(undefined);
+    setChestNote(undefined);
+    const rushRun = untrack(setup)?.rush;
+    if (rushRun !== undefined && st.won && getAuthenticatedUser() !== null) {
+      setWeeklyNote("Sending your class time…");
+      void submitWeeklyTime(rushRun.week, clearMs, "bossRush")
+        .then((best) => {
+          setWeeklyNote(
+            best
+              ? "🏆 New Boss Rush record for your class!"
+              : "⏱️ Time saved - your class already has a faster one.",
+          );
+          void queryClient.invalidateQueries({
+            queryKey: ["bossRush", rushRun.week],
+          });
+        })
+        .catch(() => setWeeklyNote("Couldn't send your time."));
+      if (!untrack(heroes.rushCleared)) {
+        void claimBossRush().then((r) => {
+          if (r === null) return;
+          heroes.setRushCleared();
+          if (r.coins > 0) {
+            setChestNote(`🎁 Boss Slayer chest: +${r.coins} coins!`);
+          }
+        });
+      }
+    }
     if (stage !== undefined && stars > 0 && getAuthenticatedUser() !== null) {
       const before = untrack(heroes.mapStars)[stage.id] ?? 0;
       if (stars > before) {
@@ -475,12 +513,16 @@ export function MonsterQuestModal(props: {
     }
     setResult({
       headline: st.won
-        ? stage !== undefined
-          ? "Stage cleared! 🎉"
-          : "Quest complete! 🎉"
-        : st.battle === st.battles - 1 && st.battles > 1
-          ? "So close! The boss won this time."
-          : "The monsters won this time!",
+        ? rushRun !== undefined
+          ? "Boss Rush cleared! 👑 You're a Boss Slayer!"
+          : stage !== undefined
+            ? "Stage cleared! 🎉"
+            : "Quest complete! 🎉"
+        : rushRun !== undefined
+          ? `You beat ${st.battle} of ${st.battles} bosses!`
+          : st.battle === st.battles - 1 && st.battles > 1
+            ? "So close! The boss won this time."
+            : "The monsters won this time!",
       score,
       stars,
       stats: [
@@ -491,8 +533,13 @@ export function MonsterQuestModal(props: {
         { label: "healing", value: String(stats.healed) },
         { label: "guards", value: `🛡️ ${stats.guards}` },
         { label: "critical hits", value: `⭐ ${stats.crits}` },
-        ...(plan !== undefined && st.won
-          ? [{ label: "🗓️ weekly time", value: formatQuestTime(clearMs) }]
+        ...((plan !== undefined || rushRun !== undefined) && st.won
+          ? [
+              {
+                label: plan !== undefined ? "🗓️ weekly time" : "👑 rush time",
+                value: formatQuestTime(clearMs),
+              },
+            ]
           : []),
         ...awards.map((a) => ({
           label: `${a.icon} ${a.title}`,
@@ -526,6 +573,23 @@ export function MonsterQuestModal(props: {
       return;
     }
     const party = buildParty([player]);
+    if (rush()) {
+      const r = rushPlan(questWeek());
+      setSolo({
+        setup: {
+          seed: r.seed,
+          difficulty: questDifficultyFor(RUSH_DIFFICULTY),
+          party,
+          rush: r,
+        },
+        startAt: Date.now() + START_PAUSE_MS,
+        inputs: [],
+        times: [],
+      });
+      setNow(Date.now());
+      setPhase("playing");
+      return;
+    }
     const plan = weekly() ? weeklyPlan(questWeek()) : undefined;
     setSolo({
       setup:
@@ -689,15 +753,20 @@ export function MonsterQuestModal(props: {
                   fallback={
                     <GameSetupPrimaryAction
                       text={
-                        !map()
-                          ? "Start the quest!"
-                          : mapStage() === undefined
-                            ? "Finish a lesson to open the map"
-                            : `Play: ${mapStage()?.name ?? ""}`
+                        rush()
+                          ? heroes.rushOpen()
+                            ? "Start the Boss Rush!"
+                            : "Finish All Keys to unlock"
+                          : !map()
+                            ? "Start the quest!"
+                            : mapStage() === undefined
+                              ? "Finish a lesson to open the map"
+                              : `Play: ${mapStage()?.name ?? ""}`
                       }
                       disabled={
                         (!weekly() && !heroes.levelReady()) ||
-                        (map() && mapStage() === undefined)
+                        (map() && mapStage() === undefined) ||
+                        (rush() && !heroes.rushOpen())
                       }
                       onClick={startSolo}
                     />
@@ -769,6 +838,11 @@ export function MonsterQuestModal(props: {
                       boss!
                     </li>
                     <li>
+                      👑 Boss Rush (after All Keys): this week&apos;s bosses
+                      back to back - your health carries over. First clear = 🏆
+                      Boss Slayer, then race your class for the fastest time!
+                    </li>
+                    <li>
                       🪙 Earn coins for up to {MONSTER_QUEST_PAID_RUNS_PER_DAY}{" "}
                       quests a day - more typing means more coins.
                     </li>
@@ -812,7 +886,9 @@ export function MonsterQuestModal(props: {
                     week={questWeek()}
                     kind={kind()}
                     onSelect={setKind}
-                    mapOff={mode() === "together"}
+                    soloOnlyOff={mode() === "together"}
+                    rushOpen={heroes.rushOpen()}
+                    rushCleared={heroes.rushCleared()}
                   />
                 </GameSetupSection>
               </div>
@@ -833,7 +909,7 @@ export function MonsterQuestModal(props: {
                   onSelect={setCls}
                 />
               </GameSetupSection>
-              <Show when={staff() && !weekly() && !map()}>
+              <Show when={staff() && kind() === "free"}>
                 <GameSetupSection title="Words (staff)">
                   <DifficultySegmented
                     compact
@@ -984,7 +1060,7 @@ export function MonsterQuestModal(props: {
             {(r) => (
               <GameResultOverlay
                 result={r()}
-                note={[weeklyNote(), claimNote(claim())]
+                note={[weeklyNote(), chestNote(), claimNote(claim())]
                   .filter((n) => n !== undefined)
                   .join(" ")}
                 onPlayAgain={mode() === "solo" ? startSolo : undefined}

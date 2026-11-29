@@ -12,7 +12,12 @@ import {
   type MiniGameId,
   type MiniGameRewardState,
 } from "./_lib/mini-game-reward.js";
-import { nextZooStreak, ZooStreak, zooStreakBonus } from "./_lib/zoo.js";
+import {
+  lessonGroupDone,
+  nextZooStreak,
+  ZooStreak,
+  zooStreakBonus,
+} from "./_lib/zoo.js";
 import { questMapPayout, questMapStageLessons } from "./_lib/quest-map.js";
 import { tokyoDateString } from "./_lib/time.js";
 import {
@@ -429,6 +434,44 @@ async function claimQuestMap(
   }
 }
 
+/** Boss Rush first clear: mirrors BOSS_RUSH_CHEST in quest-heroes.ts. */
+const BOSS_RUSH_CHEST = 50;
+
+/**
+ * Monster Quest Boss Rush: a one-time chest for the first clear. Needs All
+ * Keys finished (the rush is locked before that). bossRushCleared is an
+ * economy field so it can't be reset by hand.
+ */
+async function claimBossRush(uid: string, res: VercelResponse): Promise<void> {
+  const db = getAdminApp().firestore();
+  const userRef = db.collection("users").doc(uid);
+  try {
+    if (!(await lessonGroupDone(userRef, "all-keys"))) {
+      res.status(403).json({ claimed: false, coins: 0 });
+      return;
+    }
+    const claimed = await db.runTransaction(
+      async (tx: admin.firestore.Transaction) => {
+        const data = (await tx.get(userRef)).data() ?? {};
+        if (data["bossRushCleared"] === true) return false;
+        tx.set(
+          userRef,
+          {
+            bossRushCleared: true,
+            coins: admin.firestore.FieldValue.increment(BOSS_RUSH_CHEST),
+          },
+          { merge: true },
+        );
+        return true;
+      },
+    );
+    res.status(200).json({ claimed, coins: claimed ? BOSS_RUSH_CHEST : 0 });
+  } catch (e) {
+    console.error("claim-reward (bossRush) failed:", e);
+    res.status(500).json({ claimed: false, coins: 0 });
+  }
+}
+
 /** Type Racer garage points from one race (1st-3rd, Grand Prix win). */
 const MAX_RACER_POINTS = 8;
 
@@ -654,6 +697,10 @@ export default async function handler(
   }
   if (body.type === "balloonStars") {
     await claimBalloonStars(auth.uid, body.wave, body.score, res);
+    return;
+  }
+  if (body.type === "bossRush") {
+    await claimBossRush(auth.uid, res);
     return;
   }
   if (body.type === "questMap") {

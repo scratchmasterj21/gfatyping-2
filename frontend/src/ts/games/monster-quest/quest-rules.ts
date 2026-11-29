@@ -481,7 +481,48 @@ export type QuestSetup = {
   weekly?: WeeklySetup;
   /** an Adventure Map stage: one battle in a set land (two with a boss) */
   stage?: StageSetup;
+  /** Boss Rush: bosses back to back, HP carries over */
+  rush?: RushSetup;
 };
+
+/** Boss Rush: this week's bosses, each in its own land. */
+export type RushSetup = {
+  week: number;
+  fights: { boss: MonsterKind; land: LandId }[];
+};
+
+/** Bosses the rush picks from (fixed, so a planned week never changes). */
+export const RUSH_POOL: { boss: MonsterKind; land: LandId }[] = [
+  { boss: "treant", land: "forest" },
+  { boss: "golem", land: "forest" },
+  { boss: "queen", land: "mountain" },
+  { boss: "dragon", land: "mountain" },
+  { boss: "robot", land: "castle" },
+  { boss: "hollowking", land: "ruins" },
+  { boss: "kite", land: "peaks" },
+  { boss: "boar", land: "jungle" },
+  { boss: "rumbler", land: "canyon" },
+];
+export const RUSH_FIGHTS = 4;
+/** Boss Rush is for typists who finished All Keys: always Hard words. */
+export const RUSH_DIFFICULTY = "Hard";
+/** each rush boss is a bit smaller than a quest boss (there are 4) */
+const RUSH_BOSS_HP = 0.72;
+/** a longer rest between rush bosses */
+const RUSH_REST_HEAL = 0.5;
+
+/** Same 4 bosses for the whole school all week. */
+export function rushPlan(week: number): RushSetup & { seed: number } {
+  const seed = hashString(`monster-quest-rush-${week}`);
+  const rng = seededRandom(seed);
+  const pool = [...RUSH_POOL];
+  const fights: RushSetup["fights"] = [];
+  while (fights.length < RUSH_FIGHTS && pool.length > 0) {
+    const i = Math.floor(rng() * pool.length);
+    fights.push(pool.splice(i, 1)[0] as RushSetup["fights"][number]);
+  }
+  return { week, seed, fights };
+}
 
 /** Adventure Map stage (see quest-map.ts). */
 export type StageSetup = {
@@ -493,7 +534,13 @@ export type StageSetup = {
 
 /** Battles in a quest: 3 normally, 1 for a map stage, 2 for a boss stage. */
 export const battleCountFor = (setup: QuestSetup): number =>
-  setup.stage === undefined ? BATTLE_COUNT : setup.stage.boss ? 2 : 1;
+  setup.rush !== undefined
+    ? setup.rush.fights.length
+    : setup.stage === undefined
+      ? BATTLE_COUNT
+      : setup.stage.boss
+        ? 2
+        : 1;
 
 // ---------------------------------------------------------------- weekly
 
@@ -3365,6 +3412,7 @@ export function runQuest(setup: QuestSetup, inputs: QuestInput[]): QuestState {
   const d = setup.difficulty;
   const weekly = setup.weekly;
   const stage = setup.stage;
+  const rush = setup.rush;
   const twist = weekly?.twist;
   const s: QuestState = {
     battle: 0,
@@ -3436,12 +3484,20 @@ export function runQuest(setup: QuestSetup, inputs: QuestInput[]): QuestState {
   const startBattle = (kinds: MonsterKind[]): void => {
     s.monsters = makeMonsters(kinds, d);
     // battle 2 faces levelled-up heroes
-    if (s.battle === 1 && stage === undefined) {
+    if (s.battle === 1 && stage === undefined && rush === undefined) {
       for (const m of s.monsters) {
         m.maxHp = Math.round(m.maxHp * 1.2);
         m.hp = m.maxHp;
         m.atk = Math.round(m.atk * 1.08);
       }
+    }
+    if (rush !== undefined) {
+      for (const m of s.monsters) {
+        m.maxHp = Math.round(m.maxHp * RUSH_BOSS_HP);
+        m.hp = m.maxHp;
+      }
+      // every rush boss gets angry at half health
+      s.angry = false;
     }
     if (twist === "giant") {
       for (const m of s.monsters) {
@@ -3634,7 +3690,7 @@ export function runQuest(setup: QuestSetup, inputs: QuestInput[]): QuestState {
   if (twist !== undefined) s.twist = twist;
   if (twist === "giant") s.potions += 2;
   if (twist === "gold") s.gold += 25;
-  const fixedLand = weekly?.land ?? stage?.land;
+  const fixedLand = weekly?.land ?? stage?.land ?? rush?.fights[0]?.land;
   const landChoice =
     fixedLand === undefined
       ? vote("land", landOptions())
@@ -3643,10 +3699,28 @@ export function runQuest(setup: QuestSetup, inputs: QuestInput[]): QuestState {
   const land = landChoice.id as LandId;
   s.land = land;
   s.events.push({ type: "path", topic: "land", choice: landChoice, land });
-  // a plain map stage is one bigger battle; everything else starts small
-  startBattle(
-    battleKinds(setup.seed, land, stage !== undefined && !stage.boss ? 1 : 0),
-  );
+  /** the rush's next boss, in its own land */
+  const rushFight = (i: number): boolean => {
+    const fight = rush?.fights[i];
+    if (fight === undefined) return false;
+    s.land = fight.land;
+    const choice =
+      bossOptions(fight.land).find((o) => o.id === fight.boss) ??
+      (bossOptions(fight.land)[0] as VoteOption);
+    s.events.push({ type: "path", topic: "boss", choice, land: fight.land });
+    startBattle([fight.boss]);
+    return true;
+  };
+  if (rush !== undefined) {
+    // straight to the bosses: pick a super move first
+    if (!levelUp()) return s;
+    rushFight(0);
+  } else {
+    // a plain map stage is one bigger battle; everything else starts small
+    startBattle(
+      battleKinds(setup.seed, land, stage !== undefined && !stage.boss ? 1 : 0),
+    );
+  }
 
   /** monsters reacting to being hit */
   const reactions = (): void => {
@@ -4044,7 +4118,10 @@ export function runQuest(setup: QuestSetup, inputs: QuestInput[]): QuestState {
         for (const h of s.heroes) {
           h.hp = Math.min(
             h.maxHp,
-            Math.max(h.hp, 0) + Math.round(h.maxHp * REST_HEAL),
+            Math.max(h.hp, 0) +
+              Math.round(
+                h.maxHp * (rush !== undefined ? RUSH_REST_HEAL : REST_HEAL),
+              ),
           );
           h.defending = false;
           h.protectedBy = undefined;
@@ -4058,7 +4135,9 @@ export function runQuest(setup: QuestSetup, inputs: QuestInput[]): QuestState {
           h.counter = false;
         }
         s.events.push({ type: "rest", hp: s.heroes.map((h) => h.hp) });
-        if (s.battle === s.battles - 1) {
+        if (rush !== undefined) {
+          rushFight(s.battle);
+        } else if (s.battle === s.battles - 1) {
           // a boss stage levels up right before the boss; quests stop on the way
           if (stage !== undefined ? !levelUp() : !journeyStop(stopB, 2)) {
             return s;

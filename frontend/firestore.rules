@@ -55,7 +55,7 @@ service cloud.firestore {
         'ownedZooAnimals', 'zooCareDates', 'zooCareDone', 'ownedZooDecor',
         'zooStreak',
         // Monster Quest heroes are bought via the API; map stars pay chests
-        'ownedQuestHeroes', 'questMapStars',
+        'ownedQuestHeroes', 'questMapStars', 'bossRushCleared',
         'championWins', 'lastChampionAt',
         // "teacher" accounts skip the student rules - admin sets it
         'role'
@@ -216,6 +216,13 @@ service cloud.firestore {
     // Weekly Monster Quest class times, written only by
     // api/save-game-result.ts (Admin SDK).
     match /weeklyQuest/{week} {
+      allow read: if isDomainUser();
+      allow write: if false;
+    }
+
+    // Monster Quest Boss Rush class times, written only by
+    // api/save-game-result.ts (Admin SDK).
+    match /bossRush/{week} {
       allow read: if isDomainUser();
       allow write: if false;
     }
