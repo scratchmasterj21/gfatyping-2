@@ -14,7 +14,8 @@ export type DailyCollection =
   | "dailyRace"
   | "dailyDefender"
   | "dailyDig"
-  | "dailyToss";
+  | "dailyToss"
+  | "dailyShip";
 
 export type DailyClassScore = { classId: string; score: number; name: string };
 

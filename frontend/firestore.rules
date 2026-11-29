@@ -58,7 +58,9 @@ service cloud.firestore {
         'ownedQuestHeroes', 'questMapStars', 'bossRushCleared',
         'heroTrialStars',
         // Rescue Ship hangar parts are bought via the API
-        'ownedShipParts',
+        'ownedShipParts', 'shipGalaxyStars',
+        // collections: found items and one-time chests (API only)
+        'shipPets', 'digGems', 'claimedCollections',
         'championWins', 'lastChampionAt',
         // "teacher" accounts skip the student rules - admin sets it
         'role'
@@ -257,6 +259,10 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    match /dailyShip/{day} {
+      allow read: if isDomainUser();
+      allow write: if false;
+    }
     match /dailyToss/{day} {
       allow read: if isDomainUser();
       allow write: if false;

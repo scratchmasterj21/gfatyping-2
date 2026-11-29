@@ -64,6 +64,18 @@ export type HangarState = {
   coins: number;
   owned: string[];
   look: ShipLook;
+  /** Galaxy Map: sector id -> best stars */
+  galaxyStars: Record<string, number>;
+  /** pet collection rows already paid ("common", "rare") */
+  rowsClaimed: string[];
+};
+
+const EMPTY: HangarState = {
+  coins: 0,
+  owned: [],
+  look: "classic",
+  galaxyStars: {},
+  rowsClaimed: [],
 };
 
 export function hangarStateFromDoc(
@@ -72,7 +84,20 @@ export function hangarStateFromDoc(
   const raw = (data?.["ownedShipParts"] ?? {}) as Record<string, unknown>;
   const owned = HANGAR_ITEMS.filter((i) => raw[i.id] === true).map((i) => i.id);
   const look = data?.["shipLook"];
+  const galaxy = (data?.["shipGalaxyStars"] ?? {}) as Record<string, unknown>;
+  const claimed = (data?.["claimedCollections"] ?? {}) as Record<
+    string,
+    unknown
+  >;
   return {
+    galaxyStars: Object.fromEntries(
+      Object.entries(galaxy).filter(
+        (e): e is [string, number] => typeof e[1] === "number",
+      ),
+    ),
+    rowsClaimed: ["common", "rare"].filter(
+      (r) => claimed[`ship-${r}`] === true,
+    ),
     coins: (data?.["coins"] as number | undefined) ?? 0,
     owned,
     look:
@@ -96,7 +121,7 @@ export function useHangar(enabled: () => boolean): {
     queryKey: [HANGAR_KEY, getUserId()],
     queryFn: async (): Promise<HangarState> => {
       const uid = getUserId();
-      if (uid === null) return { coins: 0, owned: [], look: "classic" };
+      if (uid === null) return EMPTY;
       const snap = await getUserDocShared(uid);
       return hangarStateFromDoc(snap.exists() ? snap.data() : undefined);
     },
@@ -104,7 +129,7 @@ export function useHangar(enabled: () => boolean): {
     staleTime: 5 * 60 * 1000,
   }));
   return {
-    state: () => query.data ?? { coins: 0, owned: [], look: "classic" },
+    state: () => query.data ?? EMPTY,
     ready: () => !isAuthenticated() || query.data !== undefined,
   };
 }
@@ -137,4 +162,49 @@ export async function setShipLook(look: ShipLook): Promise<void> {
     { shipLook: look },
     { merge: true },
   );
+}
+
+/** Galaxy sector result: best stars, chests (server checks lessons). */
+export async function claimShipGalaxy(
+  sector: string,
+  stars: number,
+): Promise<{ stars: Record<string, number>; coins: number } | null> {
+  try {
+    const r = await callApi<{ stars: Record<string, number>; coins: number }>(
+      "/api/claim-reward",
+      { type: "shipGalaxy", category: sector, score: stars },
+    );
+    if (r.coins > 0) invalidateCoinQueries();
+    queryClient.setQueryData<HangarState>([HANGAR_KEY, getUserId()], (old) =>
+      old === undefined
+        ? old
+        : { ...old, galaxyStars: { ...old.galaxyStars, ...r.stars } },
+    );
+    return r;
+  } catch (e) {
+    console.error("Failed to save a galaxy sector:", e);
+    return null;
+  }
+}
+
+/** A full pet collection row: a one-time chest (server checks the pets). */
+export async function claimShipCollection(
+  row: "common" | "rare",
+): Promise<number> {
+  try {
+    const r = await callApi<{ claimed: boolean; coins: number }>(
+      "/api/claim-reward",
+      { type: "shipCollection", category: row },
+    );
+    if (r.coins > 0) invalidateCoinQueries();
+    queryClient.setQueryData<HangarState>([HANGAR_KEY, getUserId()], (old) =>
+      old === undefined
+        ? old
+        : { ...old, rowsClaimed: [...new Set([...old.rowsClaimed, row])] },
+    );
+    return r.coins;
+  } catch (e) {
+    console.error("Failed to claim a pet row:", e);
+    return 0;
+  }
 }

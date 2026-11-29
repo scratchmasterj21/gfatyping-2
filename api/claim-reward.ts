@@ -19,7 +19,16 @@ import {
   ZooStreak,
   zooStreakBonus,
 } from "./_lib/zoo.js";
-import { questMapPayout, questMapStageLessons } from "./_lib/quest-map.js";
+import {
+  QUEST_MAP_GROUPS,
+  questMapPayout,
+  questMapStageLessons,
+} from "./_lib/quest-map.js";
+import {
+  SHIP_COLLECTION_ROWS,
+  SHIP_GALAXY_REQUIRES,
+  shipGalaxyPayout,
+} from "./_lib/ship-galaxy.js";
 import { tokyoDateString } from "./_lib/time.js";
 import {
   typingQuestDepthPayout,
@@ -539,6 +548,122 @@ async function claimHeroTrial(
   }
 }
 
+/**
+ * Rescue Ship Galaxy Map: save a sector's best stars (1-3), pay a chest on
+ * its first clear and first 3 stars. The sector's lesson group must be
+ * finished. shipGalaxyStars is an economy field.
+ */
+async function claimShipGalaxy(
+  uid: string,
+  rawSector: unknown,
+  rawStars: unknown,
+  res: VercelResponse,
+): Promise<void> {
+  const sector = typeof rawSector === "string" ? rawSector : "";
+  const stars = Math.floor(Number(rawStars ?? 0));
+  const lessons = QUEST_MAP_GROUPS[SHIP_GALAXY_REQUIRES[sector] ?? ""];
+  if (
+    lessons === undefined ||
+    !Number.isFinite(stars) ||
+    stars < 1 ||
+    stars > 3
+  ) {
+    res.status(400).json({ stars: {}, coins: 0 });
+    return;
+  }
+  const db = getAdminApp().firestore();
+  const userRef = db.collection("users").doc(uid);
+  try {
+    const snaps = await db.getAll(
+      ...lessons.map((id) => userRef.collection("lessonProgress").doc(id)),
+    );
+    if (!snaps.every((x) => x.data()?.["completed"] === true)) {
+      res.status(403).json({ stars: {}, coins: 0 });
+      return;
+    }
+    let out: Record<string, number> = {};
+    let coins = 0;
+    await db.runTransaction(async (tx: admin.firestore.Transaction) => {
+      const data = ((await tx.get(userRef)).data() ?? {}) as Record<
+        string,
+        unknown
+      >;
+      const old = (data["shipGalaxyStars"] ?? {}) as Record<string, unknown>;
+      out = {};
+      coins = 0;
+      for (const [k, v] of Object.entries(old)) {
+        if (typeof v === "number") out[k] = v;
+      }
+      const before = out[sector] ?? 0;
+      if (stars > before) {
+        coins = shipGalaxyPayout(before, stars);
+        out[sector] = stars;
+        tx.set(
+          userRef,
+          {
+            shipGalaxyStars: { [sector]: stars },
+            ...(coins > 0
+              ? { coins: admin.firestore.FieldValue.increment(coins) }
+              : {}),
+          },
+          { merge: true },
+        );
+      }
+    });
+    res.status(200).json({ stars: out, coins });
+  } catch (e) {
+    console.error("claim-reward (shipGalaxy) failed:", e);
+    res.status(500).json({ stars: {}, coins: 0 });
+  }
+}
+
+/**
+ * Rescue Ship pet collection: a one-time chest for each full row (every
+ * pet rescued at least once). Uses shipPets (written by the mini-game
+ * claim) and claimedCollections (both economy fields).
+ */
+async function claimShipCollection(
+  uid: string,
+  rawRow: unknown,
+  res: VercelResponse,
+): Promise<void> {
+  const row =
+    typeof rawRow === "string" ? SHIP_COLLECTION_ROWS[rawRow] : undefined;
+  if (row === undefined) {
+    res.status(400).json({ claimed: false, coins: 0 });
+    return;
+  }
+  const key = `ship-${rawRow as string}`;
+  const db = getAdminApp().firestore();
+  const userRef = db.collection("users").doc(uid);
+  try {
+    const claimed = await db.runTransaction(
+      async (tx: admin.firestore.Transaction) => {
+        const data = (await tx.get(userRef)).data() ?? {};
+        const done =
+          (data["claimedCollections"] as Record<string, true> | undefined) ??
+          {};
+        if (done[key] === true) return false;
+        const pets = (data["shipPets"] ?? {}) as Record<string, unknown>;
+        if (!row.pets.every((p) => Number(pets[p] ?? 0) >= 1)) return false;
+        tx.set(
+          userRef,
+          {
+            claimedCollections: { [key]: true },
+            coins: admin.firestore.FieldValue.increment(row.coins),
+          },
+          { merge: true },
+        );
+        return true;
+      },
+    );
+    res.status(200).json({ claimed, coins: claimed ? row.coins : 0 });
+  } catch (e) {
+    console.error("claim-reward (shipCollection) failed:", e);
+    res.status(500).json({ claimed: false, coins: 0 });
+  }
+}
+
 /** Type Racer garage points from one race (1st-3rd, Grand Prix win). */
 const MAX_RACER_POINTS = 8;
 
@@ -772,6 +897,14 @@ export default async function handler(
   }
   if (body.type === "balloonStars") {
     await claimBalloonStars(auth.uid, body.wave, body.score, res);
+    return;
+  }
+  if (body.type === "shipGalaxy") {
+    await claimShipGalaxy(auth.uid, body.category, body.score, res);
+    return;
+  }
+  if (body.type === "shipCollection") {
+    await claimShipCollection(auth.uid, body.category, res);
     return;
   }
   if (body.type === "heroTrial") {

@@ -101,6 +101,7 @@ export default async function handler(
   for (const [key, max] of [
     ["dailyDig", MAX_DIG_SCORE],
     ["dailyToss", MAX_TOSS_SCORE],
+    ["dailyShip", MAX_SHIP_SCORE],
   ] as const) {
     const daily = (req.body as Record<string, unknown>)[key];
     if (daily !== undefined) {
@@ -342,6 +343,8 @@ const MAX_RALLY_HITS = 400;
 /** Gem Dig daily dig (points) and Type Toss daily toss (tickets). */
 const MAX_DIG_SCORE = 2000;
 const MAX_TOSS_SCORE = 5000;
+/** Rescue Ship's Daily Rescue (shipScore of one run). */
+const MAX_SHIP_SCORE = 1500;
 /** Word Defender's 8-wave daily mission. */
 const MAX_MISSION_SCORE = 30_000;
 /** Type Racer daily race: words per minute. */
@@ -363,7 +366,8 @@ async function saveDailyBest(
     | "dailyRace"
     | "dailyDefender"
     | "dailyDig"
-    | "dailyToss",
+    | "dailyToss"
+    | "dailyShip",
   max: number,
 ): Promise<void> {
   const body = (raw ?? {}) as { day?: unknown; score?: unknown };

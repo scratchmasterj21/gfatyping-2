@@ -14,6 +14,7 @@ import { UserAvatar } from "../../components/common/UserAvatar";
 import { getAuthenticatedUser } from "../../firebase";
 import { showErrorNotification } from "../../states/notifications";
 import { cn } from "../../utils/cn";
+import { DailyClassBoard } from "../components/DailyClassBoard";
 import { DifficultySegmented } from "../components/DifficultySegmented";
 import { GameHowTo } from "../components/GameHowTo";
 import { GameModalFrame } from "../components/GameModalFrame";
@@ -30,12 +31,19 @@ import { InviteClassmates } from "../components/InviteClassmates";
 import { MULTIPLAYER_UNLOCK_HINT_GENERIC } from "../components/multiplayer-unlock-hints";
 import { PracticeWords } from "../components/PracticeWords";
 import { SoloTogetherToggle } from "../components/SoloTogetherToggle";
+import { dailyDay } from "../ghost-hunter/daily-haunting";
 import { claimMiniGameReward, MiniGameClaim } from "../mini/mini-game-reward";
 import { sfx } from "../mini/mini-sounds";
+import { submitDailyBest } from "../shared/daily-board";
 import { TypingReport, TypingTracker } from "../shared/typing-report";
 import { createPickGuard, useGameLevel } from "../use-game-level";
 import { PET_ART } from "./ship-art";
-import { ownedUpgrades, useHangar } from "./ship-hangar";
+import {
+  claimShipCollection,
+  claimShipGalaxy,
+  ownedUpgrades,
+  useHangar,
+} from "./ship-hangar";
 import {
   createShipRoom,
   finishShipRoom,
@@ -58,13 +66,18 @@ import {
   emptyStats,
   myPetCounts,
   PET_KINDS,
+  DAILY_SHIP_LEVEL,
+  dailyShipPlan,
+  GALAXY,
+  GALAXY_CHEST,
+  GalaxySector,
   powerId,
   PowerKind,
   RARE_PETS,
   routeOf,
   SHIP_UPGRADES,
   ShipUpgrade,
-  shipBoss,
+  bossOf,
   SHIP_DIFFICULTIES,
   shipAwards,
   shipDifficultyFor,
@@ -119,6 +132,23 @@ export function RescueShipModal(props: {
     () => SHIP_DIFFICULTIES,
   );
   const hangar = useHangar(() => props.open);
+  /** solo missions: free flight, today's Daily Rescue, a Galaxy sector */
+  const [mission, setMission] = createSignal<"free" | "daily" | "galaxy">(
+    "free",
+  );
+  const [sectorId, setSectorId] = createSignal<string>();
+  const sectorOpen = (x: GalaxySector): boolean =>
+    isCurrentUserStaff() || lv.groupDone(x.requires);
+  const sector = (): GalaxySector | undefined => {
+    const x = GALAXY.find((g) => g.id === sectorId());
+    return x !== undefined && sectorOpen(x) ? x : undefined;
+  };
+  const day = dailyDay();
+  const [extraNote, setExtraNote] = createSignal<string>();
+  /** which mission the current run is (set at launch) */
+  let runMission: { kind: "free" | "daily" | "galaxy"; sector?: string } = {
+    kind: "free",
+  };
   /** my upgrades (staff: all of them) */
   const myUpgrades = (): ShipUpgrade[] =>
     isCurrentUserStaff() ? SHIP_UPGRADES : ownedUpgrades(hangar.state().owned);
@@ -310,7 +340,7 @@ export function RescueShipModal(props: {
     tracker.tick(v.t);
     const typing = tracker.report();
     const pets = myPetCounts(v, myId());
-    const boss = BOSS_INFO[shipBoss(s.seed)];
+    const boss = BOSS_INFO[bossOf(s)];
     if (v.reason === "home") sfx.finish();
     const r = untrack(room);
     if (r !== null && r.hostUid === uid() && r.status === "playing") {
@@ -319,10 +349,71 @@ export function RescueShipModal(props: {
     const awards = mode() === "together" ? shipAwards(s.crew, v.stats) : [];
     // coins and pets now: a Back tap during the pause used to cancel them
     setClaim("pending");
+    setExtraNote(undefined);
+    const notes: string[] = [];
+    const note = (n: string): void => {
+      notes.push(n);
+      setExtraNote(notes.join(" "));
+    };
     void claimMiniGameReward(GAME_ID, score, {
       pets,
       level: s.difficulty.label,
-    }).then(setClaim);
+    }).then((c) => {
+      setClaim(c);
+      // a full row in the pet collection: a one-time chest
+      const all = c.shipPets;
+      if (all === undefined) return;
+      const rows: ["common" | "rare", string[]][] = [
+        ["common", PET_KINDS],
+        ["rare", Object.values(RARE_PETS)],
+      ];
+      for (const [row, list] of rows) {
+        if (untrack(hangar.state).rowsClaimed.includes(row)) continue;
+        if (!list.every((k) => (all[k] ?? 0) >= 1)) continue;
+        void claimShipCollection(row).then((coins) => {
+          if (coins > 0) {
+            note(
+              `🎁 ${row === "rare" ? "Rare" : "Pet"} row complete! +${coins} coins!`,
+            );
+          }
+        });
+      }
+    });
+    const home = v.reason === "home";
+    const galaxySector = runMission.sector;
+    if (
+      runMission.kind === "galaxy" &&
+      galaxySector !== undefined &&
+      home &&
+      getAuthenticatedUser() !== null
+    ) {
+      const stars = shipStars(v);
+      if (stars > (untrack(hangar.state).galaxyStars[galaxySector] ?? 0)) {
+        void claimShipGalaxy(galaxySector, stars).then((r) => {
+          if (r === null) return;
+          note(
+            r.coins > 0
+              ? `🌌 Sector chest: +${r.coins} coins!`
+              : `⭐ New sector best: ${stars} stars!`,
+          );
+        });
+      }
+    }
+    if (
+      runMission.kind === "daily" &&
+      score > 0 &&
+      getAuthenticatedUser() !== null
+    ) {
+      void submitDailyBest("dailyShip", day, score)
+        .then((best) =>
+          note(
+            best
+              ? "📅 New Daily Rescue best for your class!"
+              : "📅 Score saved - your class has a higher one today.",
+          ),
+        )
+        .catch(() => undefined);
+    }
     resultTimer = setTimeout(() => {
       resultTimer = undefined;
       setResult({
@@ -331,7 +422,7 @@ export function RescueShipModal(props: {
             ? `Home safe with ${v.pets} pets! 🎉`
             : "The ship needs repairs - back to base!",
         score,
-        stars: shipStars(v),
+        stars: runMission.kind === "galaxy" && !home ? 0 : shipStars(v),
         stats: [
           { label: "pets rescued", value: `🐾 ${v.pets}` },
           { label: "ship health", value: `❤️ ${v.hp}` },
@@ -373,10 +464,23 @@ export function RescueShipModal(props: {
     tracker = new TypingTracker();
     setResult(null);
     setReport(null);
+    const m = mission();
+    const sec = m === "galaxy" ? sector() : undefined;
+    runMission =
+      sec !== undefined
+        ? { kind: "galaxy", sector: sec.id }
+        : { kind: m === "daily" ? "daily" : "free" };
+    const plan = m === "daily" ? dailyShipPlan(day) : undefined;
     setSolo({
       setup: {
-        seed: Math.floor(Math.random() * 2 ** 31),
-        difficulty: difficulty(),
+        seed: plan?.seed ?? Math.floor(Math.random() * 2 ** 31),
+        difficulty:
+          m === "daily" ? shipDifficultyFor(DAILY_SHIP_LEVEL) : difficulty(),
+        ...(plan !== undefined
+          ? { firstZone: plan.firstZone, boss: plan.boss }
+          : sec !== undefined
+            ? { firstZone: sec.firstZone, boss: sec.boss }
+            : {}),
         // you're the captain: every station is yours, helpers back you up
         crew: buildCrew([]),
         captain: ME,
@@ -527,8 +631,19 @@ export function RescueShipModal(props: {
                 when={mode() === "together"}
                 fallback={
                   <GameSetupPrimaryAction
-                    disabled={!lv.ready()}
-                    text="Launch the ship!"
+                    disabled={
+                      !lv.ready() ||
+                      (mission() === "galaxy" && sector() === undefined)
+                    }
+                    text={
+                      mission() === "daily"
+                        ? "Start the Daily Rescue!"
+                        : mission() === "galaxy"
+                          ? sector() === undefined
+                            ? "Pick a sector"
+                            : `Fly to ${sector()?.name ?? ""}!`
+                          : "Launch the ship!"
+                    }
                     onClick={startSolo}
                   />
                 }
@@ -606,13 +721,107 @@ export function RescueShipModal(props: {
                 togetherLabel={`friends (up to ${CREW_SIZE})`}
               />
             </GameSetupSection>
+            <Show when={mode() === "solo"}>
+              <GameSetupSection title="Mission">
+                <div class="grid grid-cols-3 gap-2 font-kid">
+                  <For
+                    each={
+                      [
+                        { id: "free", label: "🚀 Free flight" },
+                        { id: "daily", label: "📅 Daily Rescue" },
+                        { id: "galaxy", label: "🌌 Galaxy" },
+                      ] as const
+                    }
+                  >
+                    {(o) => (
+                      <button
+                        type="button"
+                        class={cn(
+                          "press-3d cursor-pointer rounded-xl p-2 text-sm font-bold",
+                          mission() === o.id
+                            ? "bg-main text-bg"
+                            : "bg-sub-alt text-text hover:bg-text hover:text-bg",
+                        )}
+                        onClick={() => setMission(o.id)}
+                      >
+                        {o.label}
+                      </button>
+                    )}
+                  </For>
+                </div>
+                <Show when={mission() === "daily"}>
+                  <div class="grid gap-2 rounded-xl bg-sub-alt p-3 font-kid text-sm text-text">
+                    <div>
+                      The same flight for the whole school today -{" "}
+                      {DAILY_SHIP_LEVEL} words. Your best score counts for your
+                      class!
+                    </div>
+                    <DailyClassBoard collection="dailyShip" day={day} />
+                  </div>
+                </Show>
+                <Show when={mission() === "galaxy"}>
+                  <div class="grid gap-1.5 font-kid sm:grid-cols-2">
+                    <For each={GALAXY}>
+                      {(x) => {
+                        const stars = (): number =>
+                          hangar.state().galaxyStars[x.id] ?? 0;
+                        return (
+                          <button
+                            type="button"
+                            disabled={!sectorOpen(x)}
+                            class={cn(
+                              "flex items-center gap-2 rounded-xl p-2 text-left text-sm",
+                              !sectorOpen(x)
+                                ? "cursor-not-allowed bg-sub-alt/50 text-sub"
+                                : sectorId() === x.id
+                                  ? "cursor-pointer bg-main text-bg"
+                                  : "cursor-pointer bg-sub-alt text-text hover:bg-text hover:text-bg",
+                            )}
+                            onClick={() => setSectorId(x.id)}
+                          >
+                            <span class="text-2xl">{x.emoji}</span>
+                            <span class="grid flex-1">
+                              <b>{x.name}</b>
+                              <span class="text-xs opacity-80">
+                                {sectorOpen(x)
+                                  ? `${BOSS_INFO[x.boss].emoji} ${BOSS_INFO[x.boss].name}`
+                                  : `🔒 Finish ${x.requiresName}`}
+                              </span>
+                            </span>
+                            <span class="tracking-tight">
+                              {"★".repeat(stars())}
+                              <span class="opacity-40">
+                                {"☆".repeat(3 - stars())}
+                              </span>
+                            </span>
+                          </button>
+                        );
+                      }}
+                    </For>
+                    <div class="text-xs text-sub sm:col-span-2">
+                      Get home safe for stars · 🎁 first clear +
+                      {GALAXY_CHEST.clear} coins, ★★★ +{GALAXY_CHEST.stars}
+                    </div>
+                  </div>
+                </Show>
+              </GameSetupSection>
+            </Show>
             <GameSetupSection title="Words">
-              <DifficultySegmented
-                options={SHIP_DIFFICULTIES}
-                lockedReason={lv.wordsLock}
-                selectedLabel={difficulty().label}
-                onSelect={(d) => setDifficulty(() => d)}
-              />
+              <Show
+                when={!(mode() === "solo" && mission() === "daily")}
+                fallback={
+                  <div class="font-kid text-sm text-sub">
+                    📅 Daily Rescue uses {DAILY_SHIP_LEVEL} words for everyone.
+                  </div>
+                }
+              >
+                <DifficultySegmented
+                  options={SHIP_DIFFICULTIES}
+                  lockedReason={lv.wordsLock}
+                  selectedLabel={difficulty().label}
+                  onSelect={(d) => setDifficulty(() => d)}
+                />
+              </Show>
             </GameSetupSection>
             <GameSetupSection title="Hangar">
               <ShipHangar state={hangar.state()} groupDone={lv.groupDone} />
@@ -756,7 +965,9 @@ export function RescueShipModal(props: {
             {(r) => (
               <GameResultOverlay
                 result={r()}
-                note={claimNote(claim())}
+                note={[claimNote(claim()), extraNote()]
+                  .filter((n) => n !== undefined)
+                  .join(" ")}
                 onPlayAgain={mode() === "solo" ? startSolo : undefined}
                 onExit={() => props.onClose()}
                 extra={

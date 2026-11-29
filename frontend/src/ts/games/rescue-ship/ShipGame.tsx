@@ -28,7 +28,7 @@ import {
   PowerKind,
   RUN_MS,
   SHOP_INFO,
-  shipBoss,
+  bossOf,
   ShipEvent,
   ShipSetup,
   ShipView,
@@ -406,7 +406,7 @@ export function ShipGame(props: {
   const taskById = createMemo(
     () => new Map(props.tasks.map((task) => [task.id, task])),
   );
-  const boss = createMemo(() => BOSS_INFO[shipBoss(props.setup.seed)]);
+  const boss = createMemo(() => BOSS_INFO[bossOf(props.setup)]);
   const nameOf = (uid: string | undefined): string =>
     props.setup.crew.find((c) => c.uid === uid)?.name ?? "Crew";
 
@@ -965,7 +965,7 @@ export function ShipGame(props: {
               ></div>
             </div>
             <span class="rounded-full bg-game-ink/70 px-2 text-xs">
-              {shipBoss(props.setup.seed) === "whale" ? "😴 → 😮" : "🤗 → 👋"}
+              {boss().mood}
             </span>
           </div>
         </Show>

@@ -159,6 +159,9 @@ export type ShipSetup = {
   rotate?: boolean;
   /** hangar upgrades (the host's in a room) */
   upgrades?: ShipUpgrade[];
+  /** a Galaxy sector / Daily Rescue fixes the first zone and the visitor */
+  firstZone?: FlyKind;
+  boss?: BossKind;
 };
 
 // ---------------------------------------------------------------- hangar
@@ -431,22 +434,73 @@ const VOTE_MS = 9000;
 /** a vote / buy typed just as the stop closes still counts */
 const STOP_GRACE_MS = 2500;
 
-export type BossKind = "whale" | "octopus";
+export type BossKind =
+  | "whale"
+  | "octopus"
+  | "ufo"
+  | "turtle"
+  | "dino"
+  | "bunny";
+export const BOSS_KINDS: BossKind[] = [
+  "whale",
+  "octopus",
+  "ufo",
+  "turtle",
+  "dino",
+  "bunny",
+];
 export const BOSS_INFO: Record<
   BossKind,
-  { name: string; emoji: string; tip: string; win: string }
+  {
+    name: string;
+    emoji: string;
+    tip: string;
+    win: string;
+    /** its mood before -> after, shown by its health bar */
+    mood: string;
+  }
 > = {
   whale: {
     name: "Sleepy Space Whale",
     emoji: "🐋",
     tip: "is napping in the way - type to wake it up!",
     win: "The whale woke up and swam off!",
+    mood: "😴 → 😮",
   },
   octopus: {
     name: "Giant Space Octopus",
     emoji: "🐙",
     tip: "is hugging the ship - type to make it let go!",
     win: "The octopus let go and waved bye!",
+    mood: "🤗 → 👋",
+  },
+  ufo: {
+    name: "Lost Little UFO",
+    emoji: "🛸",
+    tip: "is lost and spinning in circles - type to show it the way home!",
+    win: "The UFO beeped thank you and zoomed home!",
+    mood: "😵 → 🥰",
+  },
+  turtle: {
+    name: "Giant Star Turtle",
+    emoji: "🐢",
+    tip: "is crossing v-e-r-y slowly - type to cheer it along!",
+    win: "The star turtle made it across!",
+    mood: "🐌 → 🏁",
+  },
+  dino: {
+    name: "Space Dino",
+    emoji: "🦕",
+    tip: "wants to play - type to throw it a space ball!",
+    win: "The dino ran off after its ball!",
+    mood: "🥺 → 😄",
+  },
+  bunny: {
+    name: "Moon Bunny",
+    emoji: "🐰",
+    tip: "is bouncing all over the place - type to calm it down!",
+    win: "The moon bunny hopped back to the moon!",
+    mood: "🤪 → 😌",
   },
 };
 
@@ -467,7 +521,107 @@ export const RUN_MS = FLY_MS * 3 + BOSS_MS + STATION_MS;
 export const START_PAUSE_MS = 3000;
 
 export const shipBoss = (seed: number): BossKind =>
-  seededRandom(seed ^ 0xb055)() < 0.5 ? "whale" : "octopus";
+  BOSS_KINDS[
+    Math.floor(seededRandom(seed ^ 0xb055)() * BOSS_KINDS.length)
+  ] as BossKind;
+
+/** This run's visitor (a Galaxy sector has its own). */
+export const bossOf = (setup: { seed: number; boss?: BossKind }): BossKind =>
+  setup.boss ?? shipBoss(setup.seed);
+
+// ---------------------------------------------------------------- galaxy
+
+/**
+ * Galaxy Map: sectors that open as lesson groups are finished. Each has
+ * its own first zone and visitor; best stars pay a chest once (first clear,
+ * first 3 stars) - api/claim-reward.ts "shipGalaxy", mirrored in
+ * api/_lib/ship-galaxy.ts.
+ */
+export type GalaxySector = {
+  id: string;
+  name: string;
+  emoji: string;
+  /** lesson group to finish first */
+  requires: string;
+  requiresName: string;
+  firstZone: FlyKind;
+  boss: BossKind;
+};
+export const GALAXY: GalaxySector[] = [
+  {
+    id: "s1",
+    name: "Sunny Belt",
+    emoji: "🌞",
+    requires: "home-row",
+    requiresName: "Home Row",
+    firstZone: "asteroids",
+    boss: "turtle",
+  },
+  {
+    id: "s2",
+    name: "Frost Nebula",
+    emoji: "❄️",
+    requires: "top-row",
+    requiresName: "Top Row",
+    firstZone: "ice",
+    boss: "bunny",
+  },
+  {
+    id: "s3",
+    name: "Goo Lagoon",
+    emoji: "🫧",
+    requires: "bottom-row",
+    requiresName: "Bottom Row",
+    firstZone: "goo",
+    boss: "octopus",
+  },
+  {
+    id: "s4",
+    name: "Storm Reach",
+    emoji: "⛈️",
+    requires: "all-keys",
+    requiresName: "All Keys",
+    firstZone: "meteors",
+    boss: "dino",
+  },
+  {
+    id: "s5",
+    name: "Whale Song Deep",
+    emoji: "🎶",
+    requires: "common-words",
+    requiresName: "Common Words",
+    firstZone: "blackhole",
+    boss: "whale",
+  },
+  {
+    id: "s6",
+    name: "Lost Signal",
+    emoji: "📡",
+    requires: "connected-text",
+    requiresName: "Connected Text",
+    firstZone: "asteroids",
+    boss: "ufo",
+  },
+];
+export const GALAXY_CHEST = { clear: 15, stars: 10 } as const;
+
+// ---------------------------------------------------------------- daily
+
+/** Daily Rescue: the same run (seed, first zone, visitor) for everyone. */
+export const DAILY_SHIP_LEVEL = "Medium";
+export function dailyShipPlan(day: number): {
+  seed: number;
+  firstZone: FlyKind;
+  boss: BossKind;
+} {
+  const seed = hashString(`rescue-ship-daily-${day}`);
+  const rng = seededRandom(seed ^ 0xda11);
+  return {
+    seed,
+    firstZone: FLY_KINDS[Math.floor(rng() * FLY_KINDS.length)] as FlyKind,
+    boss: BOSS_KINDS[Math.floor(rng() * BOSS_KINDS.length)] as BossKind,
+  };
+}
 
 /** The two routes to pick from after zone `zi` (0 or 1). */
 export function routeOptions(
@@ -484,15 +638,21 @@ export function routeOptions(
 }
 
 /** The first zone, then the first option each time (no votes yet). */
-export function defaultRoute(seed: number): FlyKind[] {
-  const first = shuffled(seededRandom(seed ^ 0x2077), FLY_KINDS)[0] as FlyKind;
+export function defaultRoute(seed: number, firstZone?: FlyKind): FlyKind[] {
+  const first =
+    firstZone ??
+    (shuffled(seededRandom(seed ^ 0x2077), FLY_KINDS)[0] as FlyKind);
   const route = [first];
   for (const zi of [0, 1]) route.push(routeOptions(seed, zi, route)[0]);
   return route;
 }
 
 /** The 3 flying zones (`route`, default: no votes), the boss, the station. */
-export function shipZones(seed: number, route?: FlyKind[]): Zone[] {
+export function shipZones(
+  seed: number,
+  route?: FlyKind[],
+  bossKind?: BossKind,
+): Zone[] {
   const zones: Zone[] = (route ?? defaultRoute(seed))
     .slice(0, 3)
     .map((kind, index) => ({
@@ -502,7 +662,7 @@ export function shipZones(seed: number, route?: FlyKind[]): Zone[] {
       end: (index + 1) * FLY_MS,
       index,
     }));
-  const boss = BOSS_INFO[shipBoss(seed)];
+  const boss = BOSS_INFO[bossKind ?? shipBoss(seed)];
   const bossStart = 3 * FLY_MS;
   zones.push({
     kind: "boss",
@@ -1190,7 +1350,7 @@ function readVotes(
   votes: Record<string, number>;
   voted: Record<number, string[]>;
 } {
-  const route = [defaultRoute(setup.seed)[0] as FlyKind];
+  const route = [setup.firstZone ?? (defaultRoute(setup.seed)[0] as FlyKind)];
   const votes: Record<string, number> = {};
   const voted: Record<number, string[]> = {};
   for (const zi of [0, 1]) {
@@ -1253,7 +1413,7 @@ export function shipView(
 ): ShipView {
   const t = Math.min(RUN_MS, Math.max(0, now - facts.startAt));
   const { route, votes, voted } = readVotes(setup, facts, t);
-  const zones = shipZones(setup.seed, route);
+  const zones = shipZones(setup.seed, route, bossOf(setup));
   const slotOf = (task: Task): number | null =>
     task.station === "all" || task.station === "any"
       ? null

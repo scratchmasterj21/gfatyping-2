@@ -179,3 +179,48 @@ describe("rescue ship hangar", () => {
     }
   });
 });
+
+describe("rescue ship galaxy, daily and collection", () => {
+  it("galaxy sectors and pet rows match the server", async () => {
+    const rules = await import("../../src/ts/games/rescue-ship/ship-rules");
+    const server = await import("../../../api/_lib/ship-galaxy");
+    const quest = await import("../../../api/_lib/quest-map");
+    expect(
+      Object.fromEntries(rules.GALAXY.map((g) => [g.id, g.requires])),
+    ).toEqual(server.SHIP_GALAXY_REQUIRES);
+    for (const g of rules.GALAXY) {
+      expect(quest.QUEST_MAP_GROUPS[g.requires], g.id).toBeDefined();
+    }
+    expect(rules.GALAXY_CHEST).toEqual(server.SHIP_GALAXY_CHEST);
+    expect(server.SHIP_COLLECTION_ROWS.common?.pets).toEqual(rules.PET_KINDS);
+    expect(server.SHIP_COLLECTION_ROWS.rare?.pets.sort()).toEqual(
+      Object.values(rules.RARE_PETS).sort(),
+    );
+    expect(server.shipGalaxyPayout(0, 3)).toBe(25);
+    expect(server.shipGalaxyPayout(1, 2)).toBe(0);
+    expect(server.shipGalaxyPayout(2, 3)).toBe(10);
+  });
+
+  it("a sector / daily run starts in its zone and meets its visitor", async () => {
+    const rules = await import("../../src/ts/games/rescue-ship/ship-rules");
+    const plan = rules.dailyShipPlan(20_000);
+    expect(rules.dailyShipPlan(20_000)).toEqual(plan);
+    const sector = rules.GALAXY[2];
+    if (sector === undefined) throw new Error("no sector");
+    const setup = {
+      ...solo(77),
+      firstZone: sector.firstZone,
+      boss: sector.boss,
+    };
+    const facts: ShipFacts = { startAt: 0, done: {}, hands: {} };
+    const v = shipView(setup, tasksOf(setup, facts), facts, 1000);
+    expect(v.zones[0]?.kind).toBe(sector.firstZone);
+    expect(v.zones[3]?.name).toBe(rules.BOSS_INFO[sector.boss].name);
+    expect(new Set(v.route).size).toBe(3);
+    // every visitor can turn up in a free flight
+    const seen = new Set(
+      Array.from({ length: 200 }, (_, i) => rules.shipBoss(i)),
+    );
+    expect(seen.size).toBe(rules.BOSS_KINDS.length);
+  });
+});
