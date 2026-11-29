@@ -125,7 +125,6 @@ export function EchoKeys(p: EchoKeysProps): JSXElement {
         { label: "longest pattern", value: String(s.longest) },
         { label: "best streak", value: String(s.bestStreak) },
         { label: "lives left", value: String(Math.max(0, s.lives)) },
-        { label: "points", value: String(s.score) },
       ],
     });
   };

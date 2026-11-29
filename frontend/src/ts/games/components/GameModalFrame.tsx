@@ -35,15 +35,18 @@ export function GameModalFrame(props: {
     <div class="fixed inset-0 z-[150] flex items-center justify-center bg-bg/95">
       <div
         class={cn(
-          "relative flex flex-col overflow-hidden rounded-double border-2 border-main/40 bg-bg shadow-2xl",
+          "relative flex flex-col rounded-double border-2 border-main/40 bg-bg shadow-2xl",
           props.layout === "playing"
-            ? "h-[90vh] w-[95vw] max-w-5xl supports-[height:100dvh]:h-[90dvh]"
-            : props.layout === "pick"
-              ? cn(
-                  "max-h-[94vh] w-full supports-[height:100dvh]:max-h-[94dvh]",
-                  props.wide === true ? "max-w-4xl" : "max-w-lg",
-                )
-              : "w-full max-w-lg p-5",
+            ? "h-[90vh] w-[95vw] max-w-5xl overflow-hidden supports-[height:100dvh]:h-[90dvh]"
+            : cn(
+                // setup / result screens scroll when taller than the screen
+                "max-h-[94vh] w-full overflow-y-auto overscroll-contain supports-[height:100dvh]:max-h-[94dvh]",
+                props.layout === "compact"
+                  ? "max-w-lg p-5"
+                  : props.wide === true
+                    ? "max-w-4xl"
+                    : "max-w-lg",
+              ),
         )}
       >
         <Show when={showBack() && props.layout === "playing"}>

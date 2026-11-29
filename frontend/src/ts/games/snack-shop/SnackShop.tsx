@@ -172,7 +172,6 @@ export function SnackShop(p: SnackShopProps): JSXElement {
         { label: "customers served", value: String(s.served) },
         { label: "best rush", value: String(s.bestCombo) },
         { label: "customers missed", value: String(s.strikes) },
-        { label: "points", value: String(s.score) },
       ],
     });
   };

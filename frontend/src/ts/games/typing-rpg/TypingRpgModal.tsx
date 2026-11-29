@@ -908,7 +908,7 @@ export function TypingRpgModal(props: Props): JSXElement {
         </Show>
 
         <Show when={phase() === "results"}>
-          <div class="relative grid justify-items-center overflow-hidden pt-10 text-center font-kid">
+          <div class="relative grid shrink-0 justify-items-center overflow-hidden pt-10 text-center font-kid">
             <Show when={questStars(result()?.completedWaves ?? 0) >= 2}>
               <Confetti />
             </Show>

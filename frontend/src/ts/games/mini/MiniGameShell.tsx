@@ -363,7 +363,7 @@ export function MiniGameShell<D extends DifficultyOption>(props: {
           <Match when={phase() === "result"}>
             <Show when={result()} keyed>
               {(r) => (
-                <div class="relative grid justify-items-center gap-4 overflow-hidden p-6 text-center font-kid">
+                <div class="relative grid shrink-0 justify-items-center gap-4 overflow-hidden p-6 text-center font-kid">
                   <Show when={(r.stars ?? 0) >= 2}>
                     <Confetti />
                   </Show>

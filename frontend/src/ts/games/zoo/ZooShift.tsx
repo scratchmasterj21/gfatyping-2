@@ -166,7 +166,6 @@ export function ZooShift(p: MiniGamePlayProps<ZooDifficulty>): JSXElement {
         { label: "animals helped", value: String(s.cared) },
         { label: "best streak", value: String(s.bestStreak) },
         { label: "missed", value: String(s.missed) },
-        { label: "points", value: String(s.score) },
       ],
     });
   };

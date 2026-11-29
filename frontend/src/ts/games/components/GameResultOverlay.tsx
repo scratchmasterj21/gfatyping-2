@@ -32,11 +32,11 @@ export function GameResultOverlay(props: {
   extra?: JSXElement;
 }): JSXElement {
   return (
-    <div class="absolute inset-0 z-20 flex items-center justify-center overflow-y-auto bg-bg/85 p-4">
+    <div class="absolute inset-0 z-20 flex overflow-y-auto overscroll-contain bg-bg/85 p-4">
       <Show when={(props.result.stars ?? 0) >= 2}>
         <Confetti />
       </Show>
-      <div class="relative grid w-full max-w-md justify-items-center gap-4 rounded-double bg-bg p-6 text-center font-kid shadow-2xl">
+      <div class="relative m-auto grid w-full max-w-md justify-items-center gap-4 rounded-double bg-bg p-6 text-center font-kid shadow-2xl">
         <Mascot
           mood={props.result.score > 0 ? "cheer" : "thinking"}
           size={96}
