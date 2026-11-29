@@ -15,6 +15,7 @@ describe("Typing Quest wave appearance", () => {
       "slime",
       "imp",
       "guardian",
+      "golem",
     ]);
   });
 

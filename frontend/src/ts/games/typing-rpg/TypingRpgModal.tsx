@@ -4,12 +4,14 @@ import {
   createEffect,
   createMemo,
   createSignal,
+  For,
   JSXElement,
   onCleanup,
   Show,
 } from "solid-js";
 
 import { Button } from "../../components/common/Button";
+import { Fa } from "../../components/common/Fa";
 import { Mascot } from "../../components/common/Mascot";
 import { UserAvatar } from "../../components/common/UserAvatar";
 import { getAuthenticatedUser } from "../../firebase";
@@ -25,8 +27,16 @@ import { GameSetupPrimaryAction } from "../components/GameSetupPrimaryAction";
 import { GameSetupSection } from "../components/GameSetupSection";
 import { Confetti } from "../mini/Confetti";
 import { StarRating } from "../mini/StarRating";
-import { monsterSvg } from "./art";
-import { gainXp, LEVEL_UP_HEAL, START_POTIONS } from "./battle-engine";
+import { claimArcadeStars, useArcade } from "../shared/arcade-store";
+import { useGameLevel } from "../use-game-level";
+import { monsterSrc, monsterSvg } from "./art";
+import {
+  gainXp,
+  LEVEL_UP_HEAL,
+  SPELL_GROUP,
+  SPELL_IDS,
+  START_POTIONS,
+} from "./battle-engine";
 import { BattleEnd, BattleScreen, Encounter } from "./BattleScreen";
 import {
   playerMaxHp,
@@ -34,6 +44,15 @@ import {
   type QuestMode,
 } from "./endless-rules";
 import { createTypingRpgGame } from "./game-config";
+import {
+  AREAS,
+  areaOpen,
+  areaStars,
+  BOOK,
+  BOOK_COINS,
+  bookIdFor,
+  COINS_PER_AREA_STAR,
+} from "./quest-map";
 import { questStars } from "./quest-stars";
 import { prepareRpgWords } from "./rpg-words";
 import {
@@ -42,12 +61,12 @@ import {
   startTypingQuestRun,
   TypingQuestReward,
 } from "./typing-rpg-reward";
-import { appearanceForWave } from "./wave-appearance";
+import { appearanceForWave, type MonsterKind } from "./wave-appearance";
 
 type Battle = {
   wave: number;
   name: string;
-  kind: "slime" | "imp" | "guardian";
+  kind: MonsterKind;
   word: string;
   hp: number;
   maxHp: number;
@@ -67,7 +86,8 @@ type Result = {
   hits: number;
   mistakes: number;
   completedWaves: number;
-  outcome: "left" | "defeated";
+  outcome: "left" | "defeated" | "cleared";
+  hp?: number;
 };
 type WaveClear = {
   wave: number;
@@ -146,6 +166,30 @@ export function TypingRpgModal(props: Props): JSXElement {
     potions: START_POTIONS,
   });
   const [levelUp, setLevelUp] = createSignal<string>();
+  // quest map, spells and monster book
+  const lv = useGameLevel(() => props.open);
+  const arcade = useArcade(() => props.open);
+  const [pickedArea, setPickedArea] = createSignal(0);
+  /** the area this run is in (null = endless) */
+  const [runArea, setRunArea] = createSignal<number | null>(null);
+  const [areaReward, setAreaReward] = createSignal<{
+    stars: number;
+    coins: number;
+  } | null>(null);
+  const [bookToast, setBookToast] = createSignal<string>();
+  let healsUsed = 0;
+  const mySpells = (): ("fire" | "ice" | "zap")[] =>
+    SPELL_IDS.filter((sp) => lv.groupDone(SPELL_GROUP[sp].id));
+  const found = (id: number): boolean => arcade.stars("qbook", id) > 0;
+  const pickedOpen = (): boolean => {
+    const a = AREAS[pickedArea()];
+    return a !== undefined && areaOpen(a, lv.groupDone);
+  };
+  /** area runs: the area stars; endless: stars from waves cleared */
+  const resultStars = (): number =>
+    runArea() === null
+      ? questStars(result()?.completedWaves ?? 0)
+      : (areaReward()?.stars ?? 0);
   let encounterKey = 0;
   let containerRef: HTMLDivElement | undefined;
   let inputRef: HTMLInputElement | undefined;
@@ -238,13 +282,27 @@ export function TypingRpgModal(props: Props): JSXElement {
     setResult(undefined);
     setWaveClear(null);
     setReward(undefined);
+    setAreaReward(null);
     setPhase("intro");
   };
 
-  const start = async (selectedMode: QuestMode): Promise<void> => {
+  const start = async (
+    selectedMode: QuestMode,
+    area: number | null = null,
+  ): Promise<void> => {
     if (phase() === "loading") return;
     if (selectedMode === "fast" && !fastUnlocked()) return;
+    const areaInfo = area === null ? undefined : AREAS[area];
+    if (
+      area !== null &&
+      (areaInfo === undefined || !areaOpen(areaInfo, lv.groupDone))
+    ) {
+      return;
+    }
     setMode(selectedMode);
+    setRunArea(area);
+    setAreaReward(null);
+    healsUsed = 0;
     runId++;
     const thisRun = runId;
     activeRewardRunId = undefined;
@@ -289,7 +347,12 @@ export function TypingRpgModal(props: Props): JSXElement {
       setPhase("playing");
       await Promise.resolve();
       if (containerRef === undefined) return;
-      const nextGame = await createTypingRpgGame(containerRef, words, run.mode);
+      const nextGame = await createTypingRpgGame(
+        containerRef,
+        words,
+        run.mode,
+        area,
+      );
       if (!props.open) {
         nextGame.destroy(true);
         return;
@@ -351,6 +414,18 @@ export function TypingRpgModal(props: Props): JSXElement {
           requestRunReward(next, rewardRunId, thisRun);
           onResult?.(next.score);
         }
+        if (area !== null && next.outcome === "cleared") {
+          const stars = areaStars({
+            cleared: true,
+            hp: next.hp ?? 0,
+            maxHp: playerMaxHp(run.mode),
+            healsUsed,
+          });
+          setAreaReward({ stars, coins: 0 });
+          void claimArcadeStars("qmap", area + 1, stars).then((coins) => {
+            if (runId === thisRun) setAreaReward({ stars, coins });
+          });
+        }
       });
     } catch (error) {
       setPhase("intro");
@@ -359,11 +434,30 @@ export function TypingRpgModal(props: Props): JSXElement {
   };
 
   /** A battle finished: XP, level ups, then back to the map. */
-  const onBattleEnd = (e: BattleEnd): void => {
+  const onBattleEnd = (raw: BattleEnd): void => {
+    let e = raw;
     const enc = encounter();
     let heroHp = e.heroHp;
     const h = hero();
+    if (e.potions < h.potions) healsUsed += h.potions - e.potions;
     if (e.won && enc !== null) {
+      // a beaten mimic drops a heal
+      if (enc.kind === "mimic") {
+        e = { ...e, potions: e.potions + 1 };
+        setBookToast("🎁 The mimic dropped a heal!");
+        setTimeout(() => setBookToast(undefined), 2600);
+      }
+      // the monster book
+      const id = bookIdFor(enc);
+      if (id !== undefined && !found(id)) {
+        const entry = BOOK.find((b) => b.id === id);
+        void claimArcadeStars("qbook", id, 1).then((coins) => {
+          setBookToast(
+            `📖 New in your monster book: ${entry?.name ?? enc.name}!${coins > 0 ? ` +${coins} coins` : ""}`,
+          );
+          setTimeout(() => setBookToast(undefined), 3000);
+        });
+      }
       const next = gainXp(h.level, h.xp, enc.maxHp);
       if (next.levelsUp > 0) {
         heroHp = Math.min(
@@ -445,27 +539,37 @@ export function TypingRpgModal(props: Props): JSXElement {
               />
             }
             footer={
-              <div class="grid gap-2 sm:grid-cols-2">
+              <div class="grid gap-2">
                 <GameSetupPrimaryAction
-                  text="Start quest"
-                  onClick={() => void start("normal")}
+                  text={`Go to ${AREAS[pickedArea()]?.name ?? "the quest"}`}
+                  disabled={!lv.ready() || !pickedOpen()}
+                  onClick={() => void start("normal", pickedArea())}
                 />
-                <button
-                  type="button"
-                  class="w-full cursor-pointer rounded-xl bg-sub-alt py-3 text-base font-bold text-text transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
-                  disabled={!fastUnlocked()}
-                  onClick={() => void start("fast")}
-                >
-                  Fast mode
-                </button>
+                <div class="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    class="w-full cursor-pointer rounded-xl bg-sub-alt py-2.5 text-sm font-bold text-text transition-opacity hover:opacity-90"
+                    onClick={() => void start("normal")}
+                  >
+                    ♾️ Endless quest
+                  </button>
+                  <button
+                    type="button"
+                    class="w-full cursor-pointer rounded-xl bg-sub-alt py-2.5 text-sm font-bold text-text transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+                    disabled={!fastUnlocked()}
+                    onClick={() => void start("fast")}
+                  >
+                    ⚡ Fast mode
+                  </button>
+                </div>
               </div>
             }
           >
             <GameHowTo
               tips={[
-                "🗺️ Walk with the arrows",
+                "🗺️ Pick an area, beat its boss",
                 "⚔️ Bump a monster to battle",
-                "⌨️ Type moves to fight",
+                "🔥 Lessons open spells",
               ]}
             >
               <ul class="grid gap-3 font-kid text-base text-text">
@@ -485,11 +589,138 @@ export function TypingRpgModal(props: Props): JSXElement {
                   You have {playerMaxHp("normal")} HP and {START_POTIONS} heals
                   (one more each wave) - be careful.
                 </HowToLine>
+                <HowToLine icon="👑">
+                  Each area has 2 waves of monsters, then a boss. Bosses charge
+                  a big attack - type guard when they do!
+                </HowToLine>
+                <HowToLine icon="🔥">
+                  Finish lesson rows to learn spells: Fire (Home Row), Ice (Top
+                  Row) and Zap (Bottom Row). Each area is weak to one spell.
+                </HowToLine>
+                <HowToLine icon="⭐">
+                  Area stars: beat the boss · keep half your HP · win without a
+                  heal. {COINS_PER_AREA_STAR} coins for each new star.
+                </HowToLine>
+                <HowToLine icon="📖">
+                  Every new monster you beat goes in your monster book (+
+                  {BOOK_COINS} coins).
+                </HowToLine>
                 <HowToLine icon="🪙">
-                  Beat every monster, then keep going or leave with coins.
+                  Endless quest: beat every monster, then keep going or leave
+                  with coins.
                 </HowToLine>
               </ul>
             </GameHowTo>
+            <GameSetupSection title="Quest map">
+              <div class="grid grid-cols-2 gap-2">
+                <For each={AREAS}>
+                  {(a) => {
+                    const open = (): boolean => areaOpen(a, lv.groupDone);
+                    const stars = (): number =>
+                      arcade.stars("qmap", a.index + 1);
+                    return (
+                      <button
+                        type="button"
+                        disabled={!open()}
+                        class={cn(
+                          "grid cursor-pointer gap-0.5 rounded-xl border-2 p-2 text-left font-kid disabled:cursor-default",
+                          pickedArea() === a.index
+                            ? "border-main bg-main/15"
+                            : "border-transparent bg-sub-alt",
+                          !open() && "opacity-60",
+                        )}
+                        onClick={() => setPickedArea(a.index)}
+                      >
+                        <span class="flex items-center gap-2 text-base font-bold text-text">
+                          <img
+                            src={monsterSrc(a.boss.kind, a.index, {
+                              boss: true,
+                            })}
+                            alt=""
+                            class="h-9 w-9"
+                          />
+                          <span>
+                            {a.emoji} {a.name}
+                          </span>
+                        </span>
+                        <span class="text-xs text-sub">
+                          👑 {a.boss.name} · {a.tip}
+                        </span>
+                        <Show
+                          when={open()}
+                          fallback={
+                            <span class="text-xs text-sub">
+                              <Fa icon="fa-lock" /> Finish {a.requiresName}
+                            </span>
+                          }
+                        >
+                          <span class="text-sm text-main">
+                            {"★".repeat(stars())}
+                            <span class="opacity-30">
+                              {"★".repeat(3 - stars())}
+                            </span>
+                          </span>
+                        </Show>
+                      </button>
+                    );
+                  }}
+                </For>
+              </div>
+            </GameSetupSection>
+            <GameSetupSection
+              title={`Monster book · ${BOOK.filter((b) => found(b.id)).length}/${BOOK.length}`}
+            >
+              <div class="grid grid-cols-5 gap-1.5 sm:grid-cols-10">
+                <For each={BOOK}>
+                  {(b) => (
+                    <div
+                      class={cn(
+                        "grid justify-items-center rounded-lg p-1",
+                        b.boss ? "bg-main/15" : "bg-sub-alt",
+                      )}
+                      title={found(b.id) ? b.name : "Not found yet"}
+                    >
+                      <img
+                        src={monsterSrc(b.kind, b.floorIndex, { boss: b.boss })}
+                        alt={found(b.id) ? b.name : "unknown monster"}
+                        class={cn(
+                          "h-9 w-9",
+                          !found(b.id) && "opacity-40 brightness-0",
+                        )}
+                      />
+                      <span class="w-full truncate text-center text-[0.6rem] text-sub">
+                        {found(b.id) ? b.name : "???"}
+                      </span>
+                    </div>
+                  )}
+                </For>
+              </div>
+            </GameSetupSection>
+            <GameSetupSection title="Spells">
+              <div class="flex flex-wrap gap-2 font-kid text-sm">
+                <For each={SPELL_IDS}>
+                  {(sp) => (
+                    <span
+                      class={cn(
+                        "rounded-full px-3 py-1",
+                        mySpells().includes(sp)
+                          ? "bg-main text-bg"
+                          : "bg-sub-alt text-sub",
+                      )}
+                    >
+                      {sp === "fire"
+                        ? "🔥 Fire"
+                        : sp === "ice"
+                          ? "❄️ Ice"
+                          : "⚡ Zap"}
+                      {mySpells().includes(sp)
+                        ? ""
+                        : ` · finish ${SPELL_GROUP[sp].name}`}
+                    </span>
+                  )}
+                </For>
+              </div>
+            </GameSetupSection>
             <GameSetupMore>
               <GameSetupSection title="Controls">
                 <p class="text-em-sm text-sub">
@@ -691,11 +922,19 @@ export function TypingRpgModal(props: Props): JSXElement {
                 }}
                 words={cachedWords ?? []}
                 turnSeconds={turnSecondsForWave(enc.wave, mode())}
+                spells={mySpells()}
                 {...(getAuthenticatedUser()?.uid === undefined
                   ? {}
                   : { avatarUid: getAuthenticatedUser()?.uid })}
                 onEnd={onBattleEnd}
               />
+            )}
+          </Show>
+          <Show when={bookToast()}>
+            {(t) => (
+              <div class="pointer-events-none absolute top-36 left-1/2 z-40 -translate-x-1/2 animate-game-pop rounded-full bg-game-cream px-5 py-2 font-kid text-base font-bold whitespace-nowrap text-game-ink shadow-lg">
+                {t()}
+              </div>
             )}
           </Show>
           <Show when={levelUp()}>
@@ -909,7 +1148,7 @@ export function TypingRpgModal(props: Props): JSXElement {
 
         <Show when={phase() === "results"}>
           <div class="relative grid shrink-0 justify-items-center overflow-hidden pt-10 text-center font-kid">
-            <Show when={questStars(result()?.completedWaves ?? 0) >= 2}>
+            <Show when={resultStars() >= 2}>
               <Confetti />
             </Show>
             <Mascot
@@ -918,20 +1157,42 @@ export function TypingRpgModal(props: Props): JSXElement {
               class="mb-2 animate-game-pop motion-reduce:animate-none"
             />
             <div class="mb-2 text-3xl font-bold text-main">
-              {result()?.outcome === "defeated"
-                ? "Good try, hero!"
-                : "Well played! ✨"}
+              {result()?.outcome === "cleared"
+                ? `${AREAS[runArea() ?? 0]?.name ?? "Area"} cleared! 👑`
+                : result()?.outcome === "defeated"
+                  ? "Good try, hero!"
+                  : "Well played! ✨"}
             </div>
             <div class="mb-3">
-              <StarRating stars={questStars(result()?.completedWaves ?? 0)} />
+              <StarRating stars={resultStars()} />
             </div>
-            <p class="mb-4 text-sub">
-              {result()?.completedWaves}{" "}
-              {result()?.completedWaves === 1 ? "wave" : "waves"} cleared ·{" "}
-              {result()?.outcome === "defeated"
-                ? "You were defeated"
-                : "You left safely"}
-            </p>
+            <Show
+              when={runArea() !== null}
+              fallback={
+                <p class="mb-4 text-sub">
+                  {result()?.completedWaves}{" "}
+                  {result()?.completedWaves === 1 ? "wave" : "waves"} cleared ·{" "}
+                  {result()?.outcome === "defeated"
+                    ? "You were defeated"
+                    : "You left safely"}
+                </p>
+              }
+            >
+              <p class="mb-4 text-sub">
+                <Show
+                  when={result()?.outcome === "cleared"}
+                  fallback={
+                    <>Beat {AREAS[runArea() ?? 0]?.boss.name} to earn stars!</>
+                  }
+                >
+                  You beat {AREAS[runArea() ?? 0]?.boss.name}!
+                  <Show when={(areaReward()?.coins ?? 0) > 0}>
+                    {" "}
+                    +{areaReward()?.coins} coins for new stars
+                  </Show>
+                </Show>
+              </p>
+            </Show>
             <p class="mb-1 text-text">
               {result()?.hits} successful attacks · {result()?.mistakes}{" "}
               mistakes
@@ -1001,7 +1262,7 @@ export function TypingRpgModal(props: Props): JSXElement {
                 active
                 fa={{ icon: "fa-redo-alt" }}
                 text="Play again"
-                onClick={() => void start(mode())}
+                onClick={() => void start(mode(), runArea())}
               />
               <Button
                 chunky

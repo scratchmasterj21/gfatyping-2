@@ -5,6 +5,8 @@ export async function createTypingRpgGame(
   parent: HTMLElement,
   words: string[],
   mode: QuestMode = "normal",
+  /** a quest-map area (null = the endless quest) */
+  area: number | null = null,
 ): Promise<Phaser.Game> {
   const PhaserLib = await import("phaser");
   const [{ RpgScene }] = await Promise.all([import("./scenes/RpgScene")]);
@@ -23,5 +25,6 @@ export async function createTypingRpgGame(
   });
   game.registry.set("rpgWords", words);
   game.registry.set("rpgMode", mode);
+  game.registry.set("rpgArea", area);
   return game;
 }

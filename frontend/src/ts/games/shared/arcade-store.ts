@@ -19,10 +19,26 @@ import { getUserDocShared } from "../../utils/shared-user-doc";
  *   type "arcadeStars", 2 coins per new star; mirrors api/_lib/arcade.ts).
  * One user-doc read, cached 5 min (shared with other user-doc readers).
  */
-export type ArcadeGame = "snack" | "tower" | "fruit" | "echo" | "bomb" | "four";
+export type ArcadeGame =
+  | "snack"
+  | "tower"
+  | "fruit"
+  | "echo"
+  | "bomb"
+  | "four"
+  // Typing Quest map areas (stars) and monster book (1 = found)
+  | "qmap"
+  | "qbook";
 
 /** Stage count per game; stars are saved under `${game}-${1..n}`. */
-export const ARCADE_STAGES = { snack: 10, tower: 10, echo: 10, fruit: 12 };
+export const ARCADE_STAGES = {
+  snack: 10,
+  tower: 10,
+  echo: 10,
+  fruit: 12,
+  qmap: 4,
+  qbook: 20,
+};
 export const ARCADE_COINS_PER_STAR = 2;
 
 export type LessonGroup = "home-row" | "top-row" | "bottom-row";

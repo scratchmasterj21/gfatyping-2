@@ -8,7 +8,8 @@ export type TypingQuestClear = {
   hits: number;
   mistakes: number;
   completedWaves: number;
-  outcome: "left" | "defeated";
+  /** "cleared" = a quest-map area's boss was beaten */
+  outcome: "left" | "defeated" | "cleared";
 };
 
 export type TypingQuestReward = {

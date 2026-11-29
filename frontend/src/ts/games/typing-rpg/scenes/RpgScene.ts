@@ -5,7 +5,18 @@ import { KID_FONT, tappyTextureDefs } from "../../shared/phaser-ui";
 import { addSvgTextures, ensureKidFont } from "../../shared/svg-texture";
 import { monsterKey, rpgTextureDefs } from "../art";
 import { turnDamage } from "../battle-rules";
-import { appearanceForWave, type MonsterKind } from "../wave-appearance";
+import {
+  AREA_BOSS_WAVE,
+  AREAS,
+  areaDifficultyWave,
+  areaMonsterCount,
+} from "../quest-map";
+import {
+  appearanceForWave,
+  areaAppearance,
+  type MonsterKind,
+  type WaveAppearance,
+} from "../wave-appearance";
 import {
   monsterCountForWave,
   playerMaxHp,
@@ -33,6 +44,7 @@ type Monster = {
   hp: number;
   maxHp: number;
   attack: number;
+  boss?: boolean;
 };
 
 type BattleStage = "typing" | "enemy";
@@ -56,16 +68,26 @@ const SPAWNS = [
   { x: 9, y: 2 },
   { x: 11, y: 6 },
 ];
-const MONSTER_STATS = [
-  { hp: 8, attack: 2 },
-  { hp: 12, attack: 3 },
-  { hp: 18, attack: 4 },
-] as const;
+const KIND_STATS: Record<MonsterKind, { hp: number; attack: number }> = {
+  slime: { hp: 8, attack: 2 },
+  imp: { hp: 12, attack: 3 },
+  guardian: { hp: 18, attack: 4 },
+  bat: { hp: 10, attack: 3 },
+  golem: { hp: 22, attack: 3 },
+  mimic: { hp: 14, attack: 4 },
+  ghost: { hp: 12, attack: 3 },
+};
 const MONSTER_COLORS: Record<MonsterKind, number> = {
   slime: 0x79b874,
   imp: 0xf3cfa0,
   guardian: 0xa85d7a,
+  bat: 0xa77bff,
+  golem: 0x9aa3b5,
+  mimic: 0xb9774a,
+  ghost: 0xc8f2dc,
 };
+/** where the boss waits */
+const BOSS_SPOT = { x: 9, y: 4 };
 
 /** Bright, kid-friendly floors: Moss Grove, Crystal Hollow, Ember Trail, Moonlit Ruins. */
 const FLOOR_PALETTES = [
@@ -85,6 +107,8 @@ export class RpgScene extends Scene {
   private monsterVisuals = new Map<Monster, GameObjects.Container>();
   private targetIndex: number | null = null;
   private wave = 1;
+  /** a quest-map area run (null = the endless quest) */
+  private area: number | null = null;
   private completedWaves = 0;
   private betweenWaves = false;
   private finished = false;
@@ -129,6 +153,8 @@ export class RpgScene extends Scene {
 
   create(): void {
     this.mode = this.registry.get("rpgMode") === "fast" ? "fast" : "normal";
+    const area = this.registry.get("rpgArea") as number | null | undefined;
+    this.area = typeof area === "number" ? area : null;
     this.words = (this.registry.get("rpgWords") as string[] | undefined) ?? [
       "forest",
       "river",
@@ -274,37 +300,77 @@ export class RpgScene extends Scene {
   }
 
   private turnMs(): number {
-    return turnSecondsForWave(this.wave, this.mode) * 1000;
+    return turnSecondsForWave(this.diffWave(), this.mode) * 1000;
+  }
+
+  /** this floor's look (the area's floor in an area run) */
+  private look(wave = this.wave): WaveAppearance {
+    return this.area === null
+      ? appearanceForWave(wave)
+      : areaAppearance(this.area);
+  }
+
+  /** how hard this wave is, on the endless scale */
+  private diffWave(wave = this.wave): number {
+    return this.area === null ? wave : areaDifficultyWave(this.area, wave);
+  }
+
+  private isBossWave(wave = this.wave): boolean {
+    return this.area !== null && wave >= AREA_BOSS_WAVE;
+  }
+
+  private monsterCount(wave = this.wave): number {
+    return this.area === null
+      ? monsterCountForWave(wave)
+      : areaMonsterCount(wave);
   }
 
   private spawnWave(): void {
-    const appearance = appearanceForWave(this.wave);
-    this.monsters = Array.from(
-      { length: monsterCountForWave(this.wave) },
-      (_, index) => {
-        const spawn = SPAWNS[index] ?? { x: 5, y: 3 };
-        const typeIndex = (index + this.wave - 1) % MONSTER_STATS.length;
-        const type = MONSTER_STATS[typeIndex] ?? MONSTER_STATS[0];
-        const creature = appearance.monsters[typeIndex] ?? {
-          name: "Moss Slime",
-          kind: "slime",
-        };
-        const hp = type.hp + Math.floor((this.wave - 1) / 3) * 2;
-        return {
-          ...spawn,
+    const appearance = this.look();
+    const boss = this.area === null ? undefined : AREAS[this.area]?.boss;
+    if (this.isBossWave() && boss !== undefined) {
+      this.monsters = [
+        {
+          ...BOSS_SPOT,
           vx: 0,
           vy: 0,
-          destinationX: spawn.x,
-          destinationY: spawn.y,
+          destinationX: BOSS_SPOT.x,
+          destinationY: BOSS_SPOT.y,
           nextDecisionAt: 0,
-          name: creature.name,
-          kind: creature.kind,
-          hp,
-          maxHp: hp,
-          attack: type.attack,
-        };
-      },
-    );
+          name: boss.name,
+          kind: boss.kind,
+          hp: boss.hp,
+          maxHp: boss.hp,
+          attack: boss.attack,
+          boss: true,
+        },
+      ];
+      return;
+    }
+    this.monsters = Array.from({ length: this.monsterCount() }, (_, index) => {
+      const spawn = SPAWNS[index] ?? { x: 5, y: 3 };
+      // wave 1: the 3 classic monsters; later waves add the floor's own
+      const typeIndex = (index + this.wave - 1) % appearance.monsters.length;
+      const creature = appearance.monsters[typeIndex] ?? {
+        name: "Moss Slime",
+        kind: "slime" as const,
+      };
+      const type = KIND_STATS[creature.kind];
+      const hp = type.hp + Math.floor((this.diffWave() - 1) / 3) * 2;
+      return {
+        ...spawn,
+        vx: 0,
+        vy: 0,
+        destinationX: spawn.x,
+        destinationY: spawn.y,
+        nextDecisionAt: 0,
+        name: creature.name,
+        kind: creature.kind,
+        hp,
+        maxHp: hp,
+        attack: type.attack,
+      };
+    });
   }
 
   private continueWave(): void {
@@ -320,7 +386,7 @@ export class RpgScene extends Scene {
     this.draw();
   }
 
-  private endRun(outcome: "left" | "defeated" = "left"): void {
+  private endRun(outcome: "left" | "defeated" | "cleared" = "left"): void {
     if (this.finished || (outcome === "left" && !this.betweenWaves)) return;
     this.finished = true;
     this.betweenWaves = false;
@@ -339,6 +405,7 @@ export class RpgScene extends Scene {
       mistakes: this.mistakes,
       completedWaves: this.completedWaves,
       outcome,
+      hp: this.playerHp,
     });
   }
 
@@ -440,7 +507,7 @@ export class RpgScene extends Scene {
     this.monsterVisuals.clear();
     const { size, left, top } = this.layout();
     const graphics = this.add.graphics();
-    const appearance = appearanceForWave(this.wave);
+    const appearance = this.look();
     const palette = FLOOR_PALETTES[appearance.floorIndex] ?? FLOOR_PALETTES[0];
     graphics.fillStyle(hex("ink"));
     graphics.fillRect(0, 0, this.scale.width, this.scale.height);
@@ -653,15 +720,29 @@ export class RpgScene extends Scene {
       if (monster.hp === 0) continue;
       const p = this.center(monster.x, monster.y);
       const visual = this.add.container(p.x, p.y);
-      const key = monsterKey(monster.kind, appearance.floorIndex);
+      const isBoss = monster.boss === true;
+      const key = monsterKey(monster.kind, appearance.floorIndex, isBoss);
       if (this.textures.exists(key)) {
-        const s = size * (monster.kind === "guardian" ? 1 : 0.9);
-        visual.add(this.add.image(0, size * 0.04, key).setDisplaySize(s, s));
+        const s =
+          size *
+          (isBoss
+            ? 1.6
+            : monster.kind === "guardian" || monster.kind === "golem"
+              ? 1
+              : 0.9);
+        const img = this.add
+          .image(0, size * 0.04, key)
+          .setDisplaySize(s, isBoss ? s * 1.125 : s);
+        if (monster.kind === "ghost") img.setAlpha(0.8);
+        visual.add(img);
         visual.add(
           this.label(
             0,
-            -size * 0.46,
-            `${monster.name} ${monster.hp}/${monster.maxHp}`,
+            -size * (isBoss ? 0.95 : 0.46),
+            // a mimic looks like a plain chest until you bump it
+            monster.kind === "mimic"
+              ? "Treasure chest"
+              : `${isBoss ? "👑 " : ""}${monster.name} ${monster.hp}/${monster.maxHp}`,
             Math.max(10, size * 0.14),
           ),
         );
@@ -764,7 +845,9 @@ export class RpgScene extends Scene {
       "rpg-objective",
       this.betweenWaves
         ? `Wave ${this.wave} cleared · Choose your next move`
-        : `${this.mode === "fast" ? "Fast · " : ""}${appearance.name} · Wave ${this.wave} · ❤ ${this.playerHp}/${playerMaxHp(this.mode)} · Monsters ${defeated}/${this.monsters.length}`,
+        : this.isBossWave()
+          ? `${appearance.name} · 👑 Boss · ❤ ${this.playerHp}/${playerMaxHp(this.mode)}`
+          : `${this.mode === "fast" ? "Fast · " : ""}${appearance.name} · Wave ${this.wave}${this.area === null ? "" : `/${AREA_BOSS_WAVE - 1}`} · ❤ ${this.playerHp}/${playerMaxHp(this.mode)} · Monsters ${defeated}/${this.monsters.length}`,
     );
   }
 
@@ -958,11 +1041,12 @@ export class RpgScene extends Scene {
     this.game.events.emit("rpg-encounter", {
       name: monster.name,
       kind: monster.kind,
-      wave: this.wave,
-      floorIndex: appearanceForWave(this.wave).floorIndex,
+      wave: this.diffWave(),
+      floorIndex: this.look().floorIndex,
       hp: monster.hp,
       maxHp: monster.maxHp,
       attack: monster.attack,
+      boss: monster.boss === true,
       playerHp: this.playerHp,
     });
   }
@@ -1011,7 +1095,7 @@ export class RpgScene extends Scene {
             : this.turnEndsAt - performance.now(),
         ) / 1000,
       ),
-      turnSeconds: turnSecondsForWave(this.wave, this.mode),
+      turnSeconds: turnSecondsForWave(this.diffWave(), this.mode),
       wordsTyped: this.turnWords,
       mistakesThisTurn: this.turnMistakes,
       turn: this.turnNumber,
@@ -1049,15 +1133,28 @@ export class RpgScene extends Scene {
     this.game.events.emit("rpg-battle", null);
     if (this.monsters.every((next) => next.hp === 0)) {
       this.completedWaves = this.wave;
+      if (this.isBossWave()) {
+        // the area's boss is down: the area is cleared
+        this.draw();
+        this.endRun("cleared");
+        return;
+      }
       this.betweenWaves = true;
       this.heldDirections.clear();
       this.playerVelocity = { x: 0, y: 0 };
       this.game.events.emit("rpg-wave-clear", {
         wave: this.wave,
         hp: this.playerHp,
-        nextTurnSeconds: turnSecondsForWave(this.wave + 1, this.mode),
-        nextMonsterCount: monsterCountForWave(this.wave + 1),
-        nextFloorName: appearanceForWave(this.wave + 1).name,
+        nextTurnSeconds: turnSecondsForWave(
+          this.diffWave(this.wave + 1),
+          this.mode,
+        ),
+        nextMonsterCount: this.monsterCount(this.wave + 1),
+        nextFloorName:
+          this.isBossWave(this.wave + 1) && this.area !== null
+            ? `👑 ${AREAS[this.area]?.boss.name ?? "Boss"}`
+            : this.look(this.wave + 1).name,
+        area: this.area,
       });
     }
     this.draw();
@@ -1106,6 +1203,8 @@ export class RpgScene extends Scene {
     for (let index = 0; index < this.monsters.length; index++) {
       const monster = this.monsters[index];
       if (monster === undefined || monster.hp === 0) continue;
+      // chests (mimics) and bosses wait in their spot
+      if (monster.kind === "mimic" || monster.boss === true) continue;
       const playerDistance = Math.hypot(
         monster.x - this.player.x,
         monster.y - this.player.y,

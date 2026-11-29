@@ -29,7 +29,7 @@ import {
   SHIP_GALAXY_REQUIRES,
   shipGalaxyPayout,
 } from "./_lib/ship-galaxy.js";
-import { ARCADE_COINS_PER_STAR, arcadeMax } from "./_lib/arcade.js";
+import { ARCADE_REQUIRES, arcadeMax, arcadePayout } from "./_lib/arcade.js";
 import { tokyoDateString } from "./_lib/time.js";
 import {
   typingQuestDepthPayout,
@@ -447,7 +447,7 @@ async function claimQuestMap(
 
 /**
  * Small arcade games: save a stage's best stars (or a fruit-book find) in
- * arcadeStars and pay ARCADE_COINS_PER_STAR for each new star. Stars 0 just
+ * arcadeStars and pay arcadePayout (2 coins, Typing Quest areas 5) per new star. Stars 0 just
  * reads. One transaction, at most one write.
  */
 async function claimArcadeStars(
@@ -466,6 +466,21 @@ async function claimArcadeStars(
   const db = getAdminApp().firestore();
   const userRef = db.collection("users").doc(uid);
   try {
+    // a Typing Quest area needs its lesson group finished
+    const group = ARCADE_REQUIRES[key];
+    if (group !== undefined) {
+      const lessons = QUEST_MAP_GROUPS[group] ?? [];
+      const snaps = await db.getAll(
+        ...lessons.map((id) => userRef.collection("lessonProgress").doc(id)),
+      );
+      if (
+        lessons.length === 0 ||
+        !snaps.every((x) => x.data()?.["completed"] === true)
+      ) {
+        res.status(403).json({ stars: {}, coins: 0 });
+        return;
+      }
+    }
     let out: Record<string, number> = {};
     let coins = 0;
     await db.runTransaction(async (tx: admin.firestore.Transaction) => {
@@ -481,7 +496,7 @@ async function claimArcadeStars(
       }
       const before = out[key] ?? 0;
       if (stars > before) {
-        coins = (stars - before) * ARCADE_COINS_PER_STAR;
+        coins = arcadePayout(key, before, stars);
         out[key] = stars;
         tx.set(
           userRef,

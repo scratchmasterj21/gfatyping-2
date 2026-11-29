@@ -14,9 +14,11 @@ import { UserAvatar } from "../../components/common/UserAvatar";
 import { cn } from "../../utils/cn";
 import { sfx } from "../mini/mini-sounds";
 import { MiniTypingInput } from "../mini/MiniTypingInput";
-import { monsterSvg } from "./art";
+import { monsterSrc } from "./art";
 import {
+  BAT_TIME,
   BattleState,
+  BOSS_TRICK,
   canUse,
   heroMove,
   MONSTER_TRICK,
@@ -25,6 +27,10 @@ import {
   MOVE_IDS,
   MOVES,
   newBattle,
+  SPELL_GROUP,
+  SPELL_IDS,
+  SpellId,
+  weakTo,
   wordsForMove,
   xpForLevel,
 } from "./battle-engine";
@@ -37,6 +43,8 @@ export type Encounter = {
   hp: number;
   maxHp: number;
   attack: number;
+  /** an area boss (crown, charged attacks) */
+  boss?: boolean;
 };
 
 export type HeroStatus = {
@@ -84,6 +92,8 @@ export function BattleScreen(props: {
   hero: HeroStatus;
   words: string[];
   turnSeconds: number;
+  /** spells opened by lessons */
+  spells?: SpellId[];
   avatarUid?: string;
   onEnd: (e: BattleEnd) => void;
 }): JSXElement {
@@ -94,6 +104,7 @@ export function BattleScreen(props: {
       maxHp: props.hero.maxHp,
       level: props.hero.level,
       potions: props.hero.potions,
+      spells: props.spells ?? [],
     })),
     monster: {
       name: enc.name,
@@ -101,8 +112,24 @@ export function BattleScreen(props: {
       hp: enc.hp,
       maxHp: enc.maxHp,
       attack: enc.attack,
+      floorIndex: enc.floorIndex,
+      boss: enc.boss === true,
     },
   });
+  /** bats are fast: shorter turns */
+  const turnSeconds = (): number =>
+    props.turnSeconds * (enc.kind === "bat" ? BAT_TIME : 1);
+  const myMoves = (): MoveId[] => [...MOVE_IDS, ...state.hero.spells];
+  // ghosts: the word fades a moment after it shows up
+  const [faded, setFaded] = createSignal(false);
+  let fadeTimer: ReturnType<typeof setTimeout> | undefined;
+  const startFade = (): void => {
+    setFaded(false);
+    clearTimeout(fadeTimer);
+    if (enc.kind === "ghost") {
+      fadeTimer = setTimeout(() => setFaded(true), 1300);
+    }
+  };
   const [tick, setTick] = createSignal(0);
   const [flash, setFlash] = createSignal(true);
   const [phase, setPhase] = createSignal<Phase>("intro");
@@ -219,8 +246,9 @@ export function BattleScreen(props: {
     if (phase() !== "menu" || !canUse(state, m)) return;
     sfx.tick();
     setMove(m);
-    setTargets(wordsForMove(m, props.words, rng));
+    setTargets(wordsForMove(m, props.words, rng, enc.kind));
     setDone(0);
+    startFade();
     setValue("");
     mistakes = 0;
     turnStart = performance.now();
@@ -235,7 +263,7 @@ export function BattleScreen(props: {
         turnStart += 100;
         return;
       }
-      turnUsed = (performance.now() - turnStart) / (props.turnSeconds * 1000);
+      turnUsed = (performance.now() - turnStart) / (turnSeconds() * 1000);
       setTimeLeft(Math.max(0, 1 - turnUsed));
       if (turnUsed >= 1) void resolve();
     }, 100);
@@ -272,11 +300,15 @@ export function BattleScreen(props: {
       return;
     }
     // the monster's turn
-    lunge("monster");
-    await sleep(250);
     const mo = monsterMove(state, rng);
-    hurt("hero", `-${mo.damage}`);
-    sfx.bad();
+    if (!mo.charged) lunge("monster");
+    await sleep(250);
+    if (mo.charged) {
+      sfx.tick();
+    } else {
+      hurt("hero", `-${mo.damage}${mo.big ? "!" : ""}`);
+      sfx.bad();
+    }
     refresh();
     for (const l of mo.lines) await say(l);
     if (state.over) {
@@ -289,12 +321,12 @@ export function BattleScreen(props: {
   const onInput = (raw: string): void => {
     const v = raw.trim().toLowerCase();
     if (phase() === "menu") {
-      const pick = MOVE_IDS.find((m) => MOVES[m].word === v);
+      const pick = myMoves().find((m) => MOVES[m].word === v);
       if (pick !== undefined && canUse(state, pick)) {
         choose(pick);
         return;
       }
-      setWrong(v !== "" && !MOVE_IDS.some((m) => MOVES[m].word.startsWith(v)));
+      setWrong(v !== "" && !myMoves().some((m) => MOVES[m].word.startsWith(v)));
       setValue(raw);
       return;
     }
@@ -309,6 +341,7 @@ export function BattleScreen(props: {
       setDone((d) => d + 1);
       setValue("");
       setWrong(false);
+      startFade();
       if (done() >= targets().length) void resolve();
       return;
     }
@@ -328,14 +361,28 @@ export function BattleScreen(props: {
       await sleep(350);
       setFlash(false);
       await sleep(150);
-      await say(`Look out! ${enc.name} jumps out!`, 500);
+      await say(
+        enc.boss === true
+          ? `👑 The ${enc.name} blocks the way!`
+          : `Look out! ${enc.name} jumps out!`,
+        500,
+      );
       await say(MONSTER_TRICK[enc.kind], 900);
+      if (enc.boss === true) await say(BOSS_TRICK, 900);
+      const weak = weakTo(state);
+      if (state.hero.spells.includes(weak)) {
+        await say(
+          `It's weak to ${MOVES[weak].emoji} ${MOVES[weak].name}! Type ${MOVES[weak].word}!`,
+          800,
+        );
+      }
       await openMenu();
     })();
   });
   onCleanup(() => {
     alive = false;
     clearInterval(timer);
+    clearTimeout(fadeTimer);
   });
 
   const hpColor = (hp: number, max: number): string =>
@@ -344,7 +391,9 @@ export function BattleScreen(props: {
       : hp / max > 0.2
         ? "bg-game-yellow"
         : "bg-game-red";
-  const monsterSrc = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(monsterSvg(enc.kind, enc.floorIndex))}`;
+  const monsterImg = monsterSrc(enc.kind, enc.floorIndex, {
+    boss: enc.boss === true,
+  });
 
   return (
     <div class="absolute inset-0 z-30 flex flex-col overflow-hidden font-kid">
@@ -364,6 +413,7 @@ export function BattleScreen(props: {
         <div class="absolute top-16 left-3 z-10 w-[min(46%,18rem)] rounded-2xl border-4 border-game-ink bg-game-cream px-3 py-2 text-game-ink shadow-[0_4px_0_rgb(0_0_0/0.3)] sm:top-4 sm:left-20">
           <div class="flex items-baseline justify-between gap-2">
             <span class="truncate text-base font-bold sm:text-lg">
+              {enc.boss === true ? "👑 " : ""}
               {enc.name}
             </span>
             <span class="text-sm font-bold">Lv{enc.wave + 1}</span>
@@ -385,6 +435,11 @@ export function BattleScreen(props: {
           <Show when={live(() => state.monster.armour)}>
             <div class="mt-1 text-xs font-bold">🛡️ armour</div>
           </Show>
+          <Show when={live(() => state.monster.charging)}>
+            <div class="mt-1 animate-pulse text-xs font-bold text-game-red">
+              ⚡ charging a BIG attack - guard!
+            </div>
+          </Show>
         </div>
 
         {/* monster on its platform (top right) */}
@@ -396,9 +451,14 @@ export function BattleScreen(props: {
             class="relative z-10"
           >
             <img
-              src={monsterSrc}
+              src={monsterImg}
               alt={enc.name}
-              class="h-28 w-28 drop-shadow-xl sm:h-40 sm:w-40"
+              class={cn(
+                "drop-shadow-xl",
+                enc.boss === true
+                  ? "h-36 w-36 sm:h-52 sm:w-52"
+                  : "h-28 w-28 sm:h-40 sm:w-40",
+              )}
               ref={(el) => {
                 requestAnimationFrame(() => {
                   el.animate(
@@ -538,6 +598,11 @@ export function BattleScreen(props: {
                         : i() === done()
                           ? "bg-game-yellow text-game-ink"
                           : "bg-game-cream/20 text-game-cream",
+                      // ghosts: words still to type fade away
+                      enc.kind === "ghost" &&
+                        i() >= done() &&
+                        faded() &&
+                        "opacity-15 transition-opacity duration-700",
                     )}
                   >
                     {w}
@@ -563,9 +628,13 @@ export function BattleScreen(props: {
               waiting={phase() !== "menu" && phase() !== "typing"}
               placeholder={
                 phase() === "menu"
-                  ? "type a move: quick, power, guard, heal"
+                  ? `type a move: ${myMoves()
+                      .map((m) => MOVES[m].word)
+                      .join(", ")}`
                   : phase() === "typing"
-                    ? (targets()[done()] ?? "")
+                    ? enc.kind === "ghost" && faded()
+                      ? "remember the word…"
+                      : (targets()[done()] ?? "")
                     : "…"
               }
             />
@@ -573,7 +642,7 @@ export function BattleScreen(props: {
         </div>
         {/* moves */}
         <div class="grid grid-cols-2 gap-2 sm:w-80">
-          <For each={MOVE_IDS}>
+          <For each={myMoves()}>
             {(m) => {
               const usable = (): boolean => live(() => canUse(state, m));
               return (
@@ -596,6 +665,7 @@ export function BattleScreen(props: {
                   <span class="text-sm font-bold sm:text-base">
                     {MOVES[m].emoji} {MOVES[m].name}
                     {m === "heal" ? ` ×${live(() => state.hero.potions)}` : ""}
+                    {m === weakTo(state) ? " 💥" : ""}
                   </span>
                   <span class="text-[0.65rem] opacity-80 sm:text-xs">
                     type <b class="font-mono">{MOVES[m].word}</b> ·{" "}
@@ -605,6 +675,17 @@ export function BattleScreen(props: {
               );
             }}
           </For>
+          <Show when={SPELL_IDS.some((sp) => !state.hero.spells.includes(sp))}>
+            <div class="col-span-2 text-[0.65rem] text-game-cream/70 sm:text-xs">
+              🔒{" "}
+              {SPELL_IDS.filter((sp) => !state.hero.spells.includes(sp))
+                .map(
+                  (sp) =>
+                    `${MOVES[sp].emoji} ${MOVES[sp].name}: finish ${SPELL_GROUP[sp].name}`,
+                )
+                .join(" · ")}
+            </div>
+          </Show>
         </div>
       </div>
     </div>
