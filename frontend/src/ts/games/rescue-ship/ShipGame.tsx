@@ -23,18 +23,24 @@ import {
   boostId,
   memberIndex,
   PART_INFO,
+  POWER_INFO,
+  POWER_KINDS,
+  PowerKind,
   RUN_MS,
+  SHOP_INFO,
   shipBoss,
   ShipEvent,
   ShipSetup,
   ShipView,
-  START_HP,
   Station,
   STATION_INFO,
   stationOf,
   STATIONS,
   Task,
+  ZONE_INFO,
   ZoneKind,
+  LOOK_INFO,
+  ShipLook,
 } from "./ship-rules";
 
 type Popup = { id: number; text: string; tone: "good" | "bad" | "pet" };
@@ -149,6 +155,12 @@ export function ShipGame(props: {
   onDone: (task: Task) => void;
   onHands: (task: Task) => void;
   onBoost: (id: string) => void;
+  /** a station power (my meter is full) */
+  onPower: (kind: PowerKind) => void;
+  /** my route vote at a stop */
+  onVote: (task: Task) => void;
+  /** hangar colour (the host's in a room) */
+  look?: ShipLook;
 }): JSXElement {
   const [typed, setTyped] = createSignal("");
   const [wrong, setWrong] = createSignal(false);
@@ -216,6 +228,8 @@ export function ShipGame(props: {
 
   const isMine = (task: Task): boolean =>
     task.kind !== "hands" &&
+    task.kind !== "vote" &&
+    task.kind !== "shop" &&
     !sent().has(task.id) &&
     (captain() || task.station === "any" || task.station === myStation());
   const myTasks = createMemo(() =>
@@ -231,7 +245,47 @@ export function ShipGame(props: {
         (captain() || (myStation() !== undefined && !iAmAway())),
     ),
   );
-  const candidates = (): Task[] => [...myCalls(), ...myTasks()];
+  /** the stop: route words (until I vote) and shop items I can afford */
+  const stopTasks = createMemo(() =>
+    props.view.open.filter(
+      (task) => task.kind === "vote" || task.kind === "shop",
+    ),
+  );
+  const iVoted = (task: Task): boolean => {
+    const zi = Number(task.id.slice(1, 2));
+    return (
+      props.view.voted[zi]?.includes(props.myUid) === true ||
+      sent().has(`v${zi}0`) ||
+      sent().has(`v${zi}1`)
+    );
+  };
+  const canBuy = (task: Task): boolean =>
+    task.item !== undefined &&
+    !props.view.bought.has(task.id) &&
+    !sent().has(task.id) &&
+    props.view.stardust >= SHOP_INFO[task.item].cost;
+  const stopChoices = (): Task[] =>
+    stopTasks().filter((task) =>
+      task.kind === "vote" ? !iVoted(task) : canBuy(task),
+    );
+  const candidates = (): Task[] => [
+    ...myCalls(),
+    ...myTasks(),
+    ...stopChoices(),
+  ];
+
+  // ---- station powers
+  const myMeter = (): number => props.view.meters[props.myUid] ?? 0;
+  const charges = (): number => Math.floor(myMeter() / props.view.powerCost);
+  /** powers I can fire now (the captain: any station's) */
+  const readyPowers = (): PowerKind[] => {
+    if (charges() < 1 || props.view.over || counting()) return [];
+    if (captain()) return POWER_KINDS;
+    const s = myStation();
+    return s === undefined || iAmAway()
+      ? []
+      : POWER_KINDS.filter((k) => POWER_INFO[k].station === s);
+  };
 
   // the task I was typing went away: clear the box
   createEffect(
@@ -301,6 +355,15 @@ export function ShipGame(props: {
       return;
     }
     const value = normalize(raw);
+    const power = readyPowers().find((k) => POWER_INFO[k].word === value);
+    if (power !== undefined) {
+      props.tracker.word(value, wordMisses);
+      wordMisses = 0;
+      clearInput();
+      sfx.great();
+      props.onPower(power);
+      return;
+    }
     const hit = candidates().find((task) => target(task) === value);
     if (hit !== undefined) {
       props.tracker.word(value, wordMisses);
@@ -316,12 +379,18 @@ export function ShipGame(props: {
         return;
       }
       setSent((s) => new Set([...s, hit.id]));
-      finishJob();
+      if (hit.kind === "vote") {
+        props.onVote(hit);
+        return;
+      }
+      if (hit.kind !== "shop") finishJob();
       if (hit.kind === "hands") props.onHands(hit);
       else props.onDone(hit);
       return;
     }
-    const ok = candidates().some((task) => target(task).startsWith(value));
+    const ok =
+      candidates().some((task) => target(task).startsWith(value)) ||
+      readyPowers().some((k) => POWER_INFO[k].word.startsWith(value));
     if (!ok && !wrong()) {
       sfx.oops();
       props.tracker.miss();
@@ -338,6 +407,8 @@ export function ShipGame(props: {
     () => new Map(props.tasks.map((task) => [task.id, task])),
   );
   const boss = createMemo(() => BOSS_INFO[shipBoss(props.setup.seed)]);
+  const nameOf = (uid: string | undefined): string =>
+    props.setup.crew.find((c) => c.uid === uid)?.name ?? "Crew";
 
   const onEvent = (e: ShipEvent): void => {
     const task = e.taskId === undefined ? undefined : taskById().get(e.taskId);
@@ -451,6 +522,30 @@ export function ShipGame(props: {
       case "bossLeft":
         popup(`${boss().emoji} It wandered off…`, "good");
         break;
+      case "power": {
+        const kind = POWER_KINDS[e.amount ?? 0] ?? "warp";
+        const info = POWER_INFO[kind];
+        popup(
+          `${info.emoji} ${e.by === props.myUid ? "" : `${nameOf(e.by)}: `}${info.name}!`,
+          "good",
+        );
+        addFx({ kind: "ripple", x: ship.x - 6, y: ship.y, tone: "gold" });
+        addFx({ kind: "sparks", x: ship.x, y: ship.y, tone: "yellow" });
+        sfx.great();
+        break;
+      }
+      case "hyper":
+        showBanner("🚀 HYPER JUMP!", `Powers together! +3 🐾 and +2 ❤️`);
+        addFx({ kind: "flash", x: 0, y: 0, tone: "gold" });
+        sfx.finish();
+        break;
+      case "buy": {
+        const item = task?.item;
+        if (item !== undefined) {
+          popup(`${SHOP_INFO[item].emoji} ${SHOP_INFO[item].name}!`, "good");
+        }
+        break;
+      }
       case "boost":
         if (e.by === props.myUid) {
           popup("⚡ Perfect streak! Shield boost!", "good");
@@ -602,13 +697,13 @@ export function ShipGame(props: {
             <span
               class={cn(
                 "block h-full rounded-full transition-[width] duration-300",
-                props.view.hp > START_HP / 2
+                props.view.hp > props.view.maxHp / 2
                   ? "bg-game-green"
                   : props.view.hp > 2
                     ? "bg-game-yellow"
                     : "bg-game-red",
               )}
-              style={{ width: `${(props.view.hp / START_HP) * 100}%` }}
+              style={{ width: `${(props.view.hp / props.view.maxHp) * 100}%` }}
             ></span>
           </span>
           <span class="tabular-nums">{props.view.hp}</span>
@@ -623,6 +718,32 @@ export function ShipGame(props: {
           </span>
         </span>
         <span class="font-bold text-game-yellow">🐾 {props.view.pets}</span>
+        <span
+          class="font-bold text-game-sky"
+          title="Stardust - spend it at the stop"
+        >
+          ✨ {props.view.stardust}
+        </span>
+        <span
+          class="flex items-center gap-1"
+          title={`Power: finish ${props.view.powerCost} jobs for a charge (up to 2)`}
+        >
+          🔋
+          <span class="relative h-2.5 w-16 overflow-hidden rounded-full bg-game-ink">
+            <span
+              class={cn(
+                "block h-full rounded-full transition-[width] duration-300",
+                charges() > 0 ? "bg-game-gold" : "bg-game-sky",
+              )}
+              style={{
+                width: `${Math.min(1, (myMeter() % props.view.powerCost) / props.view.powerCost + (charges() >= 2 ? 1 : 0)) * 100}%`,
+              }}
+            ></span>
+          </span>
+          <span class="font-bold text-game-gold tabular-nums">
+            {"⚡".repeat(charges())}
+          </span>
+        </span>
         <span
           class="flex items-center gap-0.5"
           title={`Perfect streak: ${COMBO_FULL} jobs with no mistakes = shield boost`}
@@ -719,12 +840,26 @@ export function ShipGame(props: {
           style={{ transform: `translateY(calc(-50% + ${swerve()}px))` }}
         >
           <div class={cn(shake() && "animate-game-shake")}>
-            <span class="absolute top-1/2 -left-7 h-3 w-10 -translate-y-1/2 animate-game-pulse rounded-full bg-linear-to-l from-game-orange to-game-yellow/0 motion-reduce:animate-none"></span>
+            <span
+              class={cn(
+                "absolute top-1/2 -left-7 h-3 w-10 -translate-y-1/2 animate-game-pulse rounded-full bg-linear-to-l motion-reduce:animate-none",
+                LOOK_INFO[props.look ?? "classic"].trail,
+                t() <= props.view.warpUntil && "-left-14 h-5 w-20",
+              )}
+            ></span>
             <img
               src={SHIP_ART}
               alt="Rescue ship"
-              class="w-full animate-game-wave [image-rendering:pixelated] motion-reduce:animate-none"
+              class={cn(
+                "w-full animate-game-wave [image-rendering:pixelated] motion-reduce:animate-none",
+                LOOK_INFO[props.look ?? "classic"].filter,
+                t() <= props.view.warpUntil &&
+                  "drop-shadow-[0_0_12px_var(--color-game-sky)]",
+              )}
             />
+            <Show when={props.view.megaLeft > 0}>
+              <span class="pointer-events-none absolute -inset-5 animate-game-pulse rounded-full border-4 border-game-gold bg-game-gold/15 motion-reduce:animate-none"></span>
+            </Show>
             <Show when={props.view.broken.includes("engine")}>
               <span class="absolute -top-2 left-1/3 animate-game-pulse text-2xl motion-reduce:animate-none">
                 🔥
@@ -915,6 +1050,77 @@ export function ShipGame(props: {
           )}
         </Show>
 
+        {/* the stop: vote for the next zone, spend stardust */}
+        <Show when={stopTasks().length > 0 && myCalls().length === 0}>
+          <div class="absolute inset-x-4 bottom-11 animate-game-pop rounded-2xl border-4 border-game-sky bg-game-ink/95 p-2 text-center motion-reduce:animate-none">
+            <div class="text-base font-bold text-game-sky">
+              🛰️ Next zone? Type one to vote · ✨ {props.view.stardust} stardust
+              to spend
+            </div>
+            <div class="mt-1 flex flex-wrap justify-center gap-1.5">
+              <For each={stopTasks().filter((x) => x.kind === "vote")}>
+                {(task) => (
+                  <div
+                    class={cn(
+                      "rounded-lg px-2 py-1 text-sm",
+                      iVoted(task) ? "bg-game-navy" : "bg-game-blue/40",
+                    )}
+                  >
+                    <div class="text-xs text-game-grey">
+                      {task.route === undefined
+                        ? ""
+                        : `${ZONE_INFO[task.route].emoji} ${props.view.votes[task.id] ?? 0} vote${(props.view.votes[task.id] ?? 0) === 1 ? "" : "s"}`}
+                    </div>
+                    <Words
+                      word={task.word}
+                      typed={iVoted(task) ? "" : typed()}
+                    />
+                  </div>
+                )}
+              </For>
+            </div>
+            <div class="mt-1 flex flex-wrap justify-center gap-1.5">
+              <For each={stopTasks().filter((x) => x.kind === "shop")}>
+                {(task) => (
+                  <div
+                    class={cn(
+                      "rounded-lg px-2 py-1 text-sm",
+                      props.view.bought.has(task.id)
+                        ? "bg-game-green/30"
+                        : canBuy(task)
+                          ? "bg-game-gold/30"
+                          : "bg-game-navy opacity-60",
+                    )}
+                  >
+                    <div class="text-xs text-game-grey">
+                      {task.item === undefined
+                        ? ""
+                        : `${SHOP_INFO[task.item].emoji} ${SHOP_INFO[task.item].tip} · ✨${SHOP_INFO[task.item].cost}`}
+                    </div>
+                    <Show
+                      when={!props.view.bought.has(task.id)}
+                      fallback={<div class="font-bold">✅ bought</div>}
+                    >
+                      <Words
+                        word={task.word}
+                        typed={canBuy(task) ? typed() : ""}
+                      />
+                    </Show>
+                  </div>
+                )}
+              </For>
+            </div>
+            <div class="mx-auto mt-1 h-1.5 max-w-sm overflow-hidden rounded-full bg-game-navy">
+              <div
+                class="h-full bg-game-sky"
+                style={{
+                  width: `${(1 - progress(stopTasks()[0] as Task)) * 100}%`,
+                }}
+              ></div>
+            </div>
+          </div>
+        </Show>
+
         {/* all hands */}
         <Show when={myCalls()[0]}>
           {(call) => (
@@ -1095,6 +1301,21 @@ export function ShipGame(props: {
         </div>
       </div>
 
+      <Show when={readyPowers().length > 0}>
+        <div class="flex flex-wrap items-center justify-center gap-1.5 bg-game-ink px-3 pt-1 text-sm">
+          <span class="font-bold text-game-gold">⚡ Power ready! Type:</span>
+          <For each={readyPowers()}>
+            {(k) => (
+              <span
+                class="rounded-full bg-game-gold px-2 py-0.5 font-bold text-game-ink"
+                title={POWER_INFO[k].tip}
+              >
+                {POWER_INFO[k].emoji} {POWER_INFO[k].word}
+              </span>
+            )}
+          </For>
+        </div>
+      </Show>
       {/* always mounted so the iPad keyboard stays up */}
       <div class="flex justify-center bg-game-ink px-3 pb-3">
         <MiniTypingInput

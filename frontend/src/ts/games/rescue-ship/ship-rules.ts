@@ -157,7 +157,174 @@ export type ShipSetup = {
   captain?: string;
   /** together: stations move one along every zone */
   rotate?: boolean;
+  /** hangar upgrades (the host's in a room) */
+  upgrades?: ShipUpgrade[];
 };
+
+// ---------------------------------------------------------------- hangar
+
+/** Small ship upgrades bought in the hangar (coins, see api catalogs). */
+export type ShipUpgrade = "cell" | "hull" | "magnet";
+export const UPGRADE_INFO: Record<
+  ShipUpgrade,
+  { name: string; emoji: string; tip: string }
+> = {
+  cell: {
+    name: "Power Cell",
+    emoji: "🔋",
+    tip: "Station powers charge 1 job sooner",
+  },
+  hull: { name: "Thick Hull", emoji: "🧱", tip: "Start with 2 more health" },
+  magnet: {
+    name: "Pet Magnet",
+    emoji: "🧲",
+    tip: "Stranded pets wait a little longer",
+  },
+};
+export const SHIP_UPGRADES: ShipUpgrade[] = ["cell", "hull", "magnet"];
+
+/** Ship looks from the hangar (colour + engine trail). "classic" is free. */
+export type ShipLook = "classic" | "ruby" | "mint" | "gold" | "shadow";
+export const SHIP_LOOKS: ShipLook[] = [
+  "classic",
+  "ruby",
+  "mint",
+  "gold",
+  "shadow",
+];
+export const LOOK_INFO: Record<
+  ShipLook,
+  { name: string; emoji: string; filter: string; trail: string }
+> = {
+  classic: {
+    name: "Classic",
+    emoji: "🚀",
+    filter: "",
+    trail: "from-game-orange to-game-yellow/0",
+  },
+  ruby: {
+    name: "Ruby Rocket",
+    emoji: "❤️",
+    filter: "hue-rotate-[150deg] saturate-150",
+    trail: "from-game-red to-game-pink/0",
+  },
+  mint: {
+    name: "Mint Cruiser",
+    emoji: "💚",
+    filter: "hue-rotate-[260deg]",
+    trail: "from-game-green to-game-mint/0",
+  },
+  gold: {
+    name: "Golden Star",
+    emoji: "⭐",
+    filter: "sepia saturate-200 brightness-110",
+    trail: "from-game-gold to-game-yellow/0",
+  },
+  shadow: {
+    name: "Shadow Comet",
+    emoji: "🌑",
+    filter: "grayscale brightness-75 contrast-125",
+    trail: "from-game-purple to-game-sky/0",
+  },
+};
+/** hangar item ids (api/_lib/catalogs.ts shipHangar) */
+export const lookItem = (look: ShipLook): string => `look-${look}`;
+export const upgradeItem = (u: ShipUpgrade): string => `up-${u}`;
+const has = (setup: { upgrades?: ShipUpgrade[] }, u: ShipUpgrade): boolean =>
+  setup.upgrades?.includes(u) === true;
+
+// ---------------------------------------------------------------- powers
+
+/** Each station's power, charged by finishing jobs. */
+export type PowerKind = "warp" | "mega" | "drone" | "beam";
+export const POWER_KINDS: PowerKind[] = ["warp", "mega", "drone", "beam"];
+export const POWER_INFO: Record<
+  PowerKind,
+  { name: string; emoji: string; station: Station; word: string; tip: string }
+> = {
+  warp: {
+    name: "Warp Dodge",
+    emoji: "🌀",
+    station: "pilot",
+    word: "warp",
+    tip: "dodges every rock for 5 seconds",
+  },
+  mega: {
+    name: "Mega Shield",
+    emoji: "💠",
+    station: "shields",
+    word: "mega shield",
+    tip: "full shield, and the next 3 hits are free",
+  },
+  drone: {
+    name: "Repair Drone",
+    emoji: "🤖",
+    station: "engineer",
+    word: "drone",
+    tip: "fixes every broken part",
+  },
+  beam: {
+    name: "Tractor Beam",
+    emoji: "🧲",
+    station: "rescuer",
+    word: "beam",
+    tip: "pulls in every waiting pet",
+  },
+};
+/** jobs to charge a power (the solo captain does every job, so more) */
+const POWER_COST = { crew: 5, captain: 7 };
+export const powerCost = (setup: ShipSetup): number =>
+  (setup.captain === undefined ? POWER_COST.crew : POWER_COST.captain) -
+  (has(setup, "cell") ? 1 : 0);
+const WARP_MS = 5000;
+const MEGA_HITS = 3;
+/** different powers this close together = Hyper Jump */
+export const HYPER_MS = 12_000;
+export const HYPER_PETS = 3;
+/** a meter holds this many charges (so two powers can go off together) */
+export const POWER_CHARGES = 2;
+/** different powers needed for a Hyper Jump: one per player, 2 to 3 */
+export const hyperNeed = (setup: ShipSetup): number =>
+  setup.captain !== undefined
+    ? 2
+    : Math.min(3, Math.max(2, setup.crew.filter((c) => c.uid !== null).length));
+/** A power's fact id: w + crew slot + power + count. */
+export const powerId = (slot: number, kind: PowerKind, n: number): string =>
+  `w${slot}${POWER_KINDS.indexOf(kind)}${n % 10}`;
+
+// ---------------------------------------------------------------- stardust
+
+/** Stardust shop at the end of the first two zones (crew stardust). */
+export type ShopItem = "repair" | "shield" | "cell";
+export const SHOP_ITEMS: ShopItem[] = ["repair", "shield", "cell"];
+export const SHOP_INFO: Record<
+  ShopItem,
+  { name: string; emoji: string; word: string; cost: number; tip: string }
+> = {
+  repair: {
+    name: "Repair Kit",
+    emoji: "🧰",
+    word: "repair kit",
+    cost: 12,
+    tip: "+3 health",
+  },
+  shield: {
+    name: "Shield Pack",
+    emoji: "🔋",
+    word: "shield pack",
+    cost: 8,
+    tip: "full shield",
+  },
+  cell: {
+    name: "Power Boost",
+    emoji: "⚡",
+    word: "power boost",
+    cost: 15,
+    tip: "everyone's power is ready",
+  },
+};
+const STARDUST = { pet: 2, dodge: 1, fix: 2, supply: 2 };
+const REPAIR_HP = 3;
 
 // ---------------------------------------------------------------- random
 
@@ -249,6 +416,20 @@ export const ZONE_INFO: Record<
   },
 };
 const FLY_KINDS = ["asteroids", "meteors", "goo", "ice", "blackhole"] as const;
+export type FlyKind = (typeof FLY_KINDS)[number];
+/** what to type to vote for a route */
+export const ROUTE_WORDS: Record<FlyKind, string> = {
+  asteroids: "rocks",
+  meteors: "storm",
+  goo: "goo",
+  ice: "comets",
+  blackhole: "black hole",
+};
+/** the route vote (and the stardust shop) open this long before a zone ends */
+const VOTE_FROM_END = 16_000;
+const VOTE_MS = 9000;
+/** a vote / buy typed just as the stop closes still counts */
+const STOP_GRACE_MS = 2500;
 
 export type BossKind = "whale" | "octopus";
 export const BOSS_INFO: Record<
@@ -288,10 +469,31 @@ export const START_PAUSE_MS = 3000;
 export const shipBoss = (seed: number): BossKind =>
   seededRandom(seed ^ 0xb055)() < 0.5 ? "whale" : "octopus";
 
-/** 3 of the 5 flying zones (random order), the boss, then the station. */
-export function shipZones(seed: number): Zone[] {
-  const rng = seededRandom(seed ^ 0x2077);
-  const zones: Zone[] = shuffled(rng, FLY_KINDS)
+/** The two routes to pick from after zone `zi` (0 or 1). */
+export function routeOptions(
+  seed: number,
+  zi: number,
+  taken: FlyKind[],
+): [FlyKind, FlyKind] {
+  const rng = seededRandom(seed ^ 0x2077 ^ Math.imul(zi + 1, 0x9e3779b1));
+  const left = shuffled(
+    rng,
+    FLY_KINDS.filter((k) => !taken.includes(k)),
+  );
+  return [left[0] as FlyKind, left[1] as FlyKind];
+}
+
+/** The first zone, then the first option each time (no votes yet). */
+export function defaultRoute(seed: number): FlyKind[] {
+  const first = shuffled(seededRandom(seed ^ 0x2077), FLY_KINDS)[0] as FlyKind;
+  const route = [first];
+  for (const zi of [0, 1]) route.push(routeOptions(seed, zi, route)[0]);
+  return route;
+}
+
+/** The 3 flying zones (`route`, default: no votes), the boss, the station. */
+export function shipZones(seed: number, route?: FlyKind[]): Zone[] {
+  const zones: Zone[] = (route ?? defaultRoute(seed))
     .slice(0, 3)
     .map((kind, index) => ({
       kind,
@@ -455,7 +657,28 @@ function repairSteps(rng: () => number, part: Part, count: number): string[] {
   return [pickOne(rng, ready), pickOne(rng, fix), pickOne(rng, test)];
 }
 
-export type PetKind = "bunny" | "pup" | "kitty" | "hamster" | "duck" | "turtle";
+export type PetKind =
+  | "bunny"
+  | "pup"
+  | "kitty"
+  | "hamster"
+  | "duck"
+  | "turtle"
+  // rare: one per kind of zone
+  | "fox"
+  | "jelly"
+  | "penguin"
+  | "owl"
+  | "dragon";
+/** The rare pet each zone hides now and then. */
+export const RARE_PETS: Record<FlyKind, PetKind> = {
+  asteroids: "fox",
+  goo: "jelly",
+  ice: "penguin",
+  blackhole: "owl",
+  meteors: "dragon",
+};
+const RARE_CHANCE = 0.1;
 export const PET_KINDS: PetKind[] = [
   "bunny",
   "pup",
@@ -544,7 +767,10 @@ export type TaskKind =
   | "hands"
   | "boss"
   | "supply"
-  | "flare";
+  | "flare"
+  // the stop at the end of zones 1 and 2: pick a route, spend stardust
+  | "vote"
+  | "shop";
 
 export type Task = {
   id: string;
@@ -567,6 +793,12 @@ export type Task = {
   frozen?: boolean;
   /** the last all-hands call at the Rescue Station: bonus pets */
   dock?: boolean;
+  /** a rare pet (one per kind of zone) */
+  rare?: boolean;
+  /** route vote: the zone this word picks */
+  route?: FlyKind;
+  /** stardust shop: what this word buys */
+  item?: ShopItem;
 };
 
 /**
@@ -583,19 +815,24 @@ const crewFit = (word: string): number => 2000 + word.length * 330;
 export function shipTasks(
   seed: number,
   d: ShipDifficulty,
-  opts: { captain?: boolean } = {},
+  opts: { captain?: boolean; route?: FlyKind[]; upgrades?: ShipUpgrade[] } = {},
 ): Task[] {
   const tasks: Task[] = [];
-  const rng = seededRandom(seed ^ 0x51ab);
   const captain = opts.captain === true;
+  const magnet = opts.upgrades?.includes("magnet") === true ? 1.15 : 1;
   const gap = captain ? CAPTAIN_GAP : 1;
   const w = (ms: number): number =>
     Math.round(ms * d.windowScale * (captain ? CAPTAIN_WINDOW : 1));
-  const zones = shipZones(seed);
+  const route = opts.route ?? defaultRoute(seed);
+  const zones = shipZones(seed, route);
   const short = d.petStyle === "short" ? "short" : "long";
-  const n = { p: 0, s: 0, e: 0, r: 0, x: 0 };
 
   zones.slice(0, 3).forEach((z, zi) => {
+    // each zone has its own dice and task numbers, so a route vote for a
+    // later zone never changes this one
+    const rng = seededRandom(seed ^ 0x51ab ^ Math.imul(zi + 1, 0x2c1b3c6d));
+    const n = { p: 0, s: 0, e: 0, r: 0 };
+    const no = (k: number): string => `${zi}${String(k).padStart(2, "0")}`;
     const fast = z.kind === "blackhole" ? 0.85 : 1;
 
     // pilot: asteroids, faster each zone (and in a meteor storm)
@@ -608,7 +845,7 @@ export function shipTasks(
     for (let t = z.start + 2500; t < z.end - 2000; t += every) {
       const frozen = z.kind === "ice";
       tasks.push({
-        id: `p${n.p++}`,
+        id: `p${no(n.p++)}`,
         kind: "hazard",
         station: "pilot",
         at: t + Math.round(rng() * 1500),
@@ -622,7 +859,7 @@ export function shipTasks(
     const chargeEvery = Math.round(4000 * gap * d.paceScale);
     for (let t = z.start + 1500; t < z.end; t += chargeEvery) {
       tasks.push({
-        id: `s${n.s++}`,
+        id: `s${no(n.s++)}`,
         kind: "charge",
         station: "shields",
         at: t,
@@ -640,7 +877,7 @@ export function shipTasks(
       const part = PARTS[(n.e + Math.floor(rng() * 3)) % 3] as Part;
       const steps = repairSteps(rng, part, d.repairSteps);
       tasks.push({
-        id: `e${n.e++}`,
+        id: `e${no(n.e++)}`,
         kind: "break",
         station: "engineer",
         at: z.start + 6000 + Math.round(slot * i + rng() * slot * 0.6),
@@ -654,24 +891,26 @@ export function shipTasks(
     // rescuer: stranded pets (now and then a golden one)
     const petEvery = Math.round(([13_000, 11_500, 10_500][zi] as number) * gap);
     for (let t = z.start + 5000; t < z.end - 6000; t += petEvery) {
-      const pet = pickOne(rng, PET_KINDS);
-      const golden = rng() < 0.06;
+      const rare = rng() < RARE_CHANCE;
+      const pet = rare ? RARE_PETS[z.kind as FlyKind] : pickOne(rng, PET_KINDS);
+      const golden = !rare && rng() < 0.06;
       tasks.push({
-        id: `r${n.r++}`,
+        id: `r${no(n.r++)}`,
         kind: "pet",
         station: "rescuer",
         at: t + Math.round(rng() * 2000),
-        window: Math.round(w(11_000) * fast),
+        window: Math.round(w(11_000) * fast * magnet),
         word: petPhrase(rng, d, pet, golden),
         pet,
         ...(golden ? { golden } : {}),
+        ...(rare ? { rare } : {}),
       });
     }
 
     // one surprise per zone
     const at = z.start + 20_000 + Math.round(rng() * 30_000);
     const surprise = Math.floor(rng() * 3);
-    const id = `x${n.x++}`;
+    const id = `x${zi}`;
     if (surprise === 0) {
       const pet = pickOne(rng, PET_KINDS);
       tasks.push({
@@ -704,6 +943,33 @@ export function shipTasks(
       });
     }
 
+    // the stop: vote for the next zone and spend stardust (zones 1 and 2)
+    if (zi < 2) {
+      const at = z.end - VOTE_FROM_END;
+      routeOptions(seed, zi, route.slice(0, zi + 1)).forEach((kind, oi) => {
+        tasks.push({
+          id: `v${zi}${oi}`,
+          kind: "vote",
+          station: "any",
+          at,
+          window: VOTE_MS,
+          word: ROUTE_WORDS[kind],
+          route: kind,
+        });
+      });
+      SHOP_ITEMS.forEach((item, ii) => {
+        tasks.push({
+          id: `k${zi}${ii}`,
+          kind: "shop",
+          station: "any",
+          at,
+          window: VOTE_MS,
+          word: SHOP_INFO[item].word,
+          item,
+        });
+      });
+    }
+
     // all hands near the end of the zone
     tasks.push({
       id: `a${zi}`,
@@ -715,6 +981,7 @@ export function shipTasks(
     });
   });
 
+  const rng = seededRandom(seed ^ 0x51ab ^ 0x7777);
   // the big visitor: phrases anyone can type
   const boss = zones[3] as Zone;
   const phrases = shuffled(rng, d.label === "Easy" ? BOSS_EASY : BOSS_LONG);
@@ -745,7 +1012,7 @@ export function shipTasks(
   // phrases, so Hard isn't short on time as well)
   const fit = captain ? captainFit : crewFit;
   for (const task of tasks) {
-    if (task.kind !== "break") {
+    if (task.kind !== "break" && task.kind !== "vote" && task.kind !== "shop") {
       task.window = Math.max(task.window, fit(task.word));
     }
   }
@@ -839,7 +1106,10 @@ export type ShipEvent = {
     | "bossHit"
     | "bossWin"
     | "bossLeft"
-    | "boost";
+    | "boost"
+    | "power"
+    | "hyper"
+    | "buy";
   /** uid / "helper" */
   by?: string;
   taskId?: string;
@@ -856,6 +1126,8 @@ export type CrewStats = {
   boss: number;
   /** supply crates caught, solar flares blocked */
   extras: number;
+  /** station powers used */
+  powers: number;
 };
 
 export type Rescued = { pet: PetKind; by: string; golden: boolean };
@@ -887,7 +1159,79 @@ export type ShipView = {
   boss?: "won" | "left";
   /** no crew call missed and the boss sent off */
   perfect: boolean;
+  /** the zones the crew flew (votes so far) */
+  route: FlyKind[];
+  /** full health (the Thick Hull adds 2) */
+  maxHp: number;
+  /** power meter per player (a charge every powerCost, up to 2) */
+  meters: Record<string, number>;
+  powerCost: number;
+  /** crew stardust to spend at the stop */
+  stardust: number;
+  /** shop task ids already bought */
+  bought: Set<string>;
+  /** route votes so far: vote task id -> votes */
+  votes: Record<string, number>;
+  /** uids who voted, per zone stop */
+  voted: Record<number, string[]>;
+  /** warp dodge running until (ms) */
+  warpUntil: number;
+  /** free hits left on the mega shield */
+  megaLeft: number;
 };
+
+/** Each player's first vote at each stop, and the route it picks. */
+function readVotes(
+  setup: ShipSetup,
+  facts: ShipFacts,
+  t: number,
+): {
+  route: FlyKind[];
+  votes: Record<string, number>;
+  voted: Record<number, string[]>;
+} {
+  const route = [defaultRoute(setup.seed)[0] as FlyKind];
+  const votes: Record<string, number> = {};
+  const voted: Record<number, string[]> = {};
+  for (const zi of [0, 1]) {
+    const options = routeOptions(setup.seed, zi, route);
+    const from = (zi + 1) * FLY_MS - VOTE_FROM_END;
+    const to = from + VOTE_MS + STOP_GRACE_MS;
+    const first = new Map<string, { at: number; oi: number }>();
+    for (const [id, f] of Object.entries(facts.done)) {
+      const m = /^v(\d)(\d)(\d)$/.exec(id);
+      if (m === null || Number(m[1]) !== zi) continue;
+      const at = f.at - facts.startAt;
+      if (at < from || at > to || at > t) continue;
+      const prev = first.get(f.by);
+      if (prev === undefined || at < prev.at) {
+        first.set(f.by, { at, oi: Number(m[2]) });
+      }
+    }
+    const tally = [0, 0];
+    const earliest = [Infinity, Infinity];
+    for (const v of first.values()) {
+      tally[v.oi] = (tally[v.oi] ?? 0) + 1;
+      earliest[v.oi] = Math.min(earliest[v.oi] ?? Infinity, v.at);
+    }
+    votes[`v${zi}0`] = tally[0] ?? 0;
+    votes[`v${zi}1`] = tally[1] ?? 0;
+    voted[zi] = [...first.keys()];
+    const pick =
+      (tally[1] ?? 0) > (tally[0] ?? 0) ||
+      ((tally[1] ?? 0) === (tally[0] ?? 0) &&
+        (tally[1] ?? 0) > 0 &&
+        (earliest[1] ?? 0) < (earliest[0] ?? 0))
+        ? 1
+        : 0;
+    route.push(options[pick]);
+  }
+  return { route, votes, voted };
+}
+
+/** The zones the crew picked (for building the tasks). */
+export const routeOf = (setup: ShipSetup, facts: ShipFacts): FlyKind[] =>
+  readVotes(setup, facts, RUN_MS).route;
 
 export const emptyStats = (): CrewStats => ({
   dodges: 0,
@@ -897,6 +1241,7 @@ export const emptyStats = (): CrewStats => ({
   hands: 0,
   boss: 0,
   extras: 0,
+  powers: 0,
 });
 
 /** The ship as it is `now` (absolute time). */
@@ -907,7 +1252,8 @@ export function shipView(
   now: number,
 ): ShipView {
   const t = Math.min(RUN_MS, Math.max(0, now - facts.startAt));
-  const zones = shipZones(setup.seed);
+  const { route, votes, voted } = readVotes(setup, facts, t);
+  const zones = shipZones(setup.seed, route);
   const slotOf = (task: Task): number | null =>
     task.station === "all" || task.station === "any"
       ? null
@@ -928,7 +1274,9 @@ export function shipView(
       ? Math.round(task.window * ENGINE_PET_WINDOW)
       : task.window;
   for (const task of tasks) {
-    if (task.kind === "hands") continue;
+    if (task.kind === "hands" || task.kind === "vote" || task.kind === "shop") {
+      continue;
+    }
     const slot = slotOf(task);
     const human = slot === null ? null : (setup.crew[slot]?.uid ?? null);
     const fact = facts.done[task.id];
@@ -992,8 +1340,149 @@ export function shipView(
     }
   }
 
+  // ---- stardust (earned from jobs done), shop buys, power meters, powers
+  const byIdEarly = new Map(tasks.map((x) => [x.id, x]));
+  const humanOf = (slot: number): string | undefined =>
+    setup.captain ?? setup.crew[slot]?.uid ?? undefined;
+  const humans =
+    setup.captain !== undefined
+      ? [setup.captain]
+      : setup.crew.flatMap((c) => (c.uid === null ? [] : [c.uid]));
+  const earned: { at: number; amount: number }[] = [];
+  const jobs: { at: number; by: string }[] = [];
+  for (const [id, f] of finish) {
+    const task = byIdEarly.get(id);
+    if (task === undefined || f.at > t) continue;
+    const amount =
+      task.kind === "pet"
+        ? STARDUST.pet * petWorth(task)
+        : task.kind === "hazard"
+          ? STARDUST.dodge
+          : task.kind === "break"
+            ? STARDUST.fix
+            : task.kind === "supply"
+              ? STARDUST.supply
+              : 0;
+    if (amount > 0) earned.push({ at: f.at, amount });
+    if (f.by !== "helper") jobs.push({ at: f.at, by: f.by });
+  }
+  const earnedBy = (at: number): number =>
+    earned.reduce((sum, e) => sum + (e.at <= at ? e.amount : 0), 0);
+  let spent = 0;
+  const purchases: { at: number; item: ShopItem; id: string; by: string }[] =
+    [];
+  const buyFacts = Object.entries(facts.done)
+    .filter(([id]) => /^k\d\d$/.test(id))
+    .map(([id, f]) => ({ id, by: f.by, at: f.at - facts.startAt }))
+    .sort((a, b) => a.at - b.at);
+  for (const b of buyFacts) {
+    const task = byIdEarly.get(b.id);
+    if (task?.item === undefined || b.at > t) continue;
+    if (b.at < task.at || b.at > task.at + task.window + STOP_GRACE_MS) {
+      continue;
+    }
+    const cost = SHOP_INFO[task.item].cost;
+    if (earnedBy(b.at) - spent < cost) continue;
+    spent += cost;
+    purchases.push({ at: b.at, item: task.item, id: b.id, by: b.by });
+  }
+  const cost = powerCost(setup);
+  const meters: Record<string, number> = Object.fromEntries(
+    humans.map((u) => [u, 0]),
+  );
+  type Mark =
+    | { at: number; kind: "job"; by: string }
+    | { at: number; kind: "fill" }
+    | { at: number; kind: "power"; by: string; power: PowerKind };
+  const marks: Mark[] = [
+    ...jobs.map((j): Mark => ({ at: j.at, kind: "job", by: j.by })),
+    ...purchases
+      .filter((p) => p.item === "cell")
+      .map((p): Mark => ({ at: p.at, kind: "fill" })),
+  ];
+  for (const [id, f] of Object.entries(facts.done)) {
+    const m = /^w(\d)(\d)\d$/.exec(id);
+    if (m === null) continue;
+    const by = humanOf(Number(m[1]));
+    const power = POWER_KINDS[Number(m[2])];
+    const at = f.at - facts.startAt;
+    if (by === undefined || power === undefined || at < 0 || at > t) continue;
+    marks.push({ at, kind: "power", by, power });
+  }
+  marks.sort((a, b) => a.at - b.at);
+  const powers: { at: number; by: string; power: PowerKind }[] = [];
+  for (const m of marks) {
+    if (m.kind === "job") {
+      if (m.by in meters) {
+        meters[m.by] = Math.min(cost * POWER_CHARGES, (meters[m.by] ?? 0) + 1);
+      }
+    } else if (m.kind === "fill") {
+      for (const u of humans) {
+        meters[u] = Math.max(meters[u] ?? 0, cost);
+      }
+    } else {
+      const station =
+        setup.captain !== undefined
+          ? POWER_INFO[m.power].station
+          : stationOf(setup, zones, m.by, m.at);
+      if (
+        (meters[m.by] ?? 0) >= cost &&
+        station === POWER_INFO[m.power].station &&
+        m.at < 3 * FLY_MS + BOSS_MS
+      ) {
+        meters[m.by] = (meters[m.by] ?? 0) - cost;
+        powers.push(m);
+      }
+    }
+  }
+  // the drone fixes and the beam pulls in, right then
+  for (const pw of powers) {
+    for (const task of tasks) {
+      if (task.at > pw.at) continue;
+      const before = finish.get(task.id);
+      if (before !== undefined && before.at <= pw.at) continue;
+      if (pw.power === "drone" && task.kind === "break") {
+        finish.set(task.id, { at: pw.at, by: pw.by });
+        fixedAt.set(task.id, pw.at);
+      } else if (
+        pw.power === "beam" &&
+        task.kind === "pet" &&
+        pw.at <= task.at + petWindow(task)
+      ) {
+        finish.set(task.id, { at: pw.at, by: pw.by });
+      }
+    }
+  }
+  // different powers close together: Hyper Jump
+  const hypers: number[] = [];
+  let hyperFrom = -Infinity;
+  powers.forEach((pw, i) => {
+    const kinds = new Set(
+      powers
+        .slice(0, i + 1)
+        .filter((q) => q.at > hyperFrom && q.at >= pw.at - HYPER_MS)
+        .map((q) => q.power),
+    );
+    if (kinds.size >= hyperNeed(setup)) {
+      hypers.push(pw.at + 1);
+      hyperFrom = pw.at;
+    }
+  });
+
   // ---- play the run forward to t
   const events: ShipEvent[] = [];
+  for (const pw of powers) {
+    events.push({
+      t: pw.at,
+      kind: "power",
+      by: pw.by,
+      amount: POWER_KINDS.indexOf(pw.power),
+    });
+  }
+  for (const h of hypers) events.push({ t: h, kind: "hyper" });
+  for (const b of purchases) {
+    events.push({ t: b.at, kind: "buy", by: b.by, taskId: b.id });
+  }
   const bossTasks: Task[] = [];
   for (const task of tasks) {
     const done = finish.get(task.id);
@@ -1041,6 +1530,8 @@ export function shipView(
           ? { t: done.at, kind: "flareBlock", by, taskId: task.id }
           : { t: task.at + task.window, kind: "flareHit", taskId: task.id },
       );
+    } else if (task.kind === "vote" || task.kind === "shop") {
+      // handled above (votes pick the route, buys are events)
     } else if (task.kind === "boss") {
       bossTasks.push(task);
       if (done !== undefined) {
@@ -1118,8 +1609,12 @@ export function shipView(
     return ((to - from + goo * (GOO_DRAIN - 1)) / 1000) * rate;
   };
 
-  const byId = new Map(tasks.map((x) => [x.id, x]));
-  let hp = START_HP;
+  const byId = byIdEarly;
+  const maxHp = START_HP + (has(setup, "hull") ? 2 : 0);
+  let hp = maxHp;
+  let warpUntil = -1;
+  let warpBy: string | undefined;
+  let megaLeft = 0;
   let shield = SHIELD_MAX;
   let pets = 0;
   let bossHits = 0;
@@ -1145,7 +1640,15 @@ export function shipView(
         stat(e.by).dodges++;
         break;
       case "bump":
-        if (shield >= SHIELD_BLOCK_COST) {
+        if (e.t <= warpUntil) {
+          // warp dodge: the rock zips past
+          e.kind = "dodge";
+          e.by = warpBy;
+          stat(e.by).dodges++;
+        } else if (megaLeft > 0) {
+          megaLeft--;
+          e.kind = "block";
+        } else if (shield >= SHIELD_BLOCK_COST) {
           shield -= SHIELD_BLOCK_COST;
           e.kind = "block";
         } else {
@@ -1162,10 +1665,39 @@ export function shipView(
       case "fix":
         stat(e.by).fixes++;
         break;
-      case "leak":
       case "flareHit":
+        if (megaLeft > 0) {
+          megaLeft--;
+          e.kind = "flareBlock";
+        } else {
+          hp -= 1;
+        }
+        break;
+      case "leak":
         hp -= 1;
         break;
+      case "power": {
+        const power = POWER_KINDS[e.amount ?? 0];
+        stat(e.by).powers++;
+        if (power === "warp") {
+          warpUntil = e.t + WARP_MS;
+          warpBy = e.by;
+        } else if (power === "mega") {
+          shield = SHIELD_MAX;
+          megaLeft = MEGA_HITS;
+        }
+        break;
+      }
+      case "hyper":
+        pets += HYPER_PETS;
+        hp = Math.min(maxHp, hp + 2);
+        break;
+      case "buy": {
+        const item = task?.item;
+        if (item === "repair") hp = Math.min(maxHp, hp + REPAIR_HP);
+        if (item === "shield") shield = SHIELD_MAX;
+        break;
+      }
       case "rescue":
         pets += e.amount ?? 1;
         if (task?.pet !== undefined) {
@@ -1178,7 +1710,7 @@ export function shipView(
         stat(e.by).rescues++;
         break;
       case "supply":
-        hp = Math.min(START_HP, hp + SUPPLY_HP);
+        hp = Math.min(maxHp, hp + SUPPLY_HP);
         stat(e.by).extras++;
         break;
       case "flareBlock":
@@ -1191,7 +1723,7 @@ export function shipView(
       case "bossWin":
         boss = "won";
         pets += BOSS_BONUS_PETS;
-        hp = Math.min(START_HP, hp + 2);
+        hp = Math.min(maxHp, hp + 2);
         break;
       case "bossLeft":
         boss = "left";
@@ -1263,6 +1795,16 @@ export function shipView(
       (bossTasks.length > 0 ? BOSS_BONUS_PETS : 0),
     ...(boss === undefined ? {} : { boss }),
     perfect: over && reason === "home" && !missedCall && boss === "won",
+    route,
+    maxHp,
+    meters,
+    powerCost: cost,
+    stardust: earnedBy(now_) - spent,
+    bought: new Set(purchases.map((b) => b.id)),
+    votes,
+    voted,
+    warpUntil,
+    megaLeft,
   };
 }
 
@@ -1300,7 +1842,8 @@ export function shipScore(input: { view: ShipView; mine: CrewStats }): number {
       m.rescues * 3 +
       m.hands * 2 +
       m.boss * 3 +
-      m.extras * 4,
+      m.extras * 4 +
+      m.powers * 3,
   );
 }
 

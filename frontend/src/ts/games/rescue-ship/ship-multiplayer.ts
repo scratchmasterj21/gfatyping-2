@@ -21,6 +21,8 @@ import {
   CREW_SIZE,
   CrewMember,
   ShipFacts,
+  ShipLook,
+  ShipUpgrade,
   START_PAUSE_MS,
   Station,
   STATIONS,
@@ -53,6 +55,9 @@ export type ShipRoom = {
   players: Record<string, ShipPlayer>;
   done?: ShipFacts["done"];
   hands?: ShipFacts["hands"];
+  /** the host's hangar upgrades and ship look */
+  upgrades?: ShipUpgrade[];
+  look?: ShipLook;
 };
 
 const path = (code: string, rest = ""): DatabaseReference =>
@@ -92,6 +97,9 @@ export const shipNow = serverClockNow;
 export async function createShipRoom(input: {
   difficultyLabel: string;
   station: Station;
+  /** the host's hangar upgrades and look (the whole crew flies them) */
+  upgrades?: ShipUpgrade[];
+  look?: ShipLook;
 }): Promise<string> {
   const user = currentUser();
   for (let attempt = 0; attempt < 10; attempt++) {
@@ -105,6 +113,10 @@ export async function createShipRoom(input: {
         createdAt: Date.now(),
         difficultyLabel: input.difficultyLabel,
         seed: Math.floor(Math.random() * 2 ** 31),
+        ...(input.upgrades === undefined || input.upgrades.length === 0
+          ? {}
+          : { upgrades: input.upgrades }),
+        ...(input.look === undefined ? {} : { look: input.look }),
         players: {
           [user.uid]: {
             uid: user.uid,

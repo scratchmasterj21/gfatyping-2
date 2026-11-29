@@ -9,6 +9,7 @@ import {
   untrack,
 } from "solid-js";
 
+import { isCurrentUserStaff } from "../../auth";
 import { UserAvatar } from "../../components/common/UserAvatar";
 import { getAuthenticatedUser } from "../../firebase";
 import { showErrorNotification } from "../../states/notifications";
@@ -34,6 +35,7 @@ import { sfx } from "../mini/mini-sounds";
 import { TypingReport, TypingTracker } from "../shared/typing-report";
 import { createPickGuard, useGameLevel } from "../use-game-level";
 import { PET_ART } from "./ship-art";
+import { ownedUpgrades, useHangar } from "./ship-hangar";
 import {
   createShipRoom,
   finishShipRoom,
@@ -56,6 +58,12 @@ import {
   emptyStats,
   myPetCounts,
   PET_KINDS,
+  powerId,
+  PowerKind,
+  RARE_PETS,
+  routeOf,
+  SHIP_UPGRADES,
+  ShipUpgrade,
   shipBoss,
   SHIP_DIFFICULTIES,
   shipAwards,
@@ -74,6 +82,7 @@ import {
   Task,
 } from "./ship-rules";
 import { ShipGame } from "./ShipGame";
+import { ShipHangar } from "./ShipHangar";
 
 const GAME_ID = "rescue-ship";
 const ME = "me";
@@ -109,6 +118,10 @@ export function RescueShipModal(props: {
     lv.wordsLock,
     () => SHIP_DIFFICULTIES,
   );
+  const hangar = useHangar(() => props.open);
+  /** my upgrades (staff: all of them) */
+  const myUpgrades = (): ShipUpgrade[] =>
+    isCurrentUserStaff() ? SHIP_UPGRADES : ownedUpgrades(hangar.state().owned);
   const [now, setNow] = createSignal(Date.now());
   const [result, setResult] = createSignal<GameResultView | null>(null);
   const [claim, setClaim] = createSignal<MiniGameClaim | "pending">("pending");
@@ -150,21 +163,35 @@ export function RescueShipModal(props: {
       difficulty: shipDifficultyFor(r.difficultyLabel),
       crew: roomCrew(r),
       rotate: true,
+      ...(r.upgrades === undefined ? {} : { upgrades: r.upgrades }),
     };
-  });
-  const tasks = createMemo(() => {
-    const s = setup();
-    return s === null
-      ? []
-      : shipTasks(s.seed, s.difficulty, {
-          captain: s.captain !== undefined,
-        });
   });
   const facts = createMemo((): ShipFacts | null => {
     if (mode() === "solo") return solo()?.facts ?? null;
     const r = room();
     if (r === null || r.startAt === undefined) return null;
     return { startAt: r.startAt, done: r.done ?? {}, hands: r.hands ?? {} };
+  });
+  /** the zones picked at the stops (only a new pick rebuilds the tasks) */
+  const route = createMemo(
+    () => {
+      const s = setup();
+      const f = facts();
+      return s === null || f === null ? undefined : routeOf(s, f);
+    },
+    undefined,
+    { equals: (a, b) => a?.join() === b?.join() },
+  );
+  const tasks = createMemo(() => {
+    const s = setup();
+    const r = route();
+    return s === null
+      ? []
+      : shipTasks(s.seed, s.difficulty, {
+          captain: s.captain !== undefined,
+          ...(r === undefined ? {} : { route: r }),
+          ...(s.upgrades === undefined ? {} : { upgrades: s.upgrades }),
+        });
   });
   const view = createMemo(() => {
     const s = setup();
@@ -215,6 +242,37 @@ export function RescueShipModal(props: {
       window: 0,
       word: "",
     });
+  };
+
+  /** my crew slot (the captain is 0) */
+  const mySlot = (): number => {
+    const s = setup();
+    if (s === null || s.captain !== undefined) return 0;
+    return Math.max(
+      0,
+      s.crew.findIndex((c) => c.uid === myId()),
+    );
+  };
+  /** a station power: written like a finished task (w + slot + power + n) */
+  const onPower = (kind: PowerKind): void => {
+    const slot = mySlot();
+    const used = Object.keys(facts()?.done ?? {}).filter((id) =>
+      id.startsWith(`w${slot}`),
+    ).length;
+    const id = powerId(slot, kind, used);
+    onDone({
+      id,
+      kind: "charge",
+      station: "shields",
+      at: 0,
+      window: 0,
+      word: "",
+    });
+  };
+  /** my route vote at a stop (v + zone + option + slot) */
+  const onVote = (task: Task): void => {
+    const id = `v${task.id.slice(1, 3)}${mySlot()}`;
+    onDone({ ...task, id });
   };
 
   const onHands = (task: Task): void => {
@@ -322,6 +380,7 @@ export function RescueShipModal(props: {
         // you're the captain: every station is yours, helpers back you up
         crew: buildCrew([]),
         captain: ME,
+        upgrades: myUpgrades(),
       },
       facts: { startAt: Date.now() + START_PAUSE_MS, done: {}, hands: {} },
     });
@@ -377,6 +436,8 @@ export function RescueShipModal(props: {
         await createShipRoom({
           difficultyLabel: difficulty().label,
           station: station(),
+          upgrades: myUpgrades(),
+          look: hangar.state().look,
         }),
       );
     } catch (e) {
@@ -520,6 +581,16 @@ export function RescueShipModal(props: {
                 </Show>
                 <li>⚡ 5 jobs with no mistakes = a shield boost.</li>
                 <li>
+                  🔋 Finish jobs to charge your station power, then type it: 🌀
+                  warp, 💠 mega shield, 🤖 drone, 🧲 beam. Powers close together
+                  = 🚀 HYPER JUMP!
+                </li>
+                <li>
+                  🛰️ Near the end of a zone: vote for the next zone, and spend
+                  ✨ stardust on repairs, shields or a power boost.
+                </li>
+                <li>🦊 Every zone hides a rare pet - collect them all!</li>
+                <li>
                   🐋 A big space visitor blocks the way - type to send it off!
                 </li>
                 <li>🏠 Get home safe with as many pets as you can.</li>
@@ -542,6 +613,9 @@ export function RescueShipModal(props: {
                 selectedLabel={difficulty().label}
                 onSelect={(d) => setDifficulty(() => d)}
               />
+            </GameSetupSection>
+            <GameSetupSection title="Hangar">
+              <ShipHangar state={hangar.state()} groupDone={lv.groupDone} />
             </GameSetupSection>
           </GamePickLayout>
         </Show>
@@ -666,6 +740,13 @@ export function RescueShipModal(props: {
                     onDone={onDone}
                     onHands={onHands}
                     onBoost={onBoost}
+                    onPower={onPower}
+                    onVote={onVote}
+                    look={
+                      mode() === "solo"
+                        ? hangar.state().look
+                        : (room()?.look ?? "classic")
+                    }
                   />
                 )}
               </Show>
@@ -729,7 +810,15 @@ function StationPicker(props: {
   );
 }
 
+/** common pets, then the rare one from each zone */
+const ALL_PETS = [...PET_KINDS, ...Object.values(RARE_PETS)];
+
 const PET_NAMES: Record<string, string> = {
+  fox: "space foxes (asteroids)",
+  jelly: "jellies (goo cloud)",
+  penguin: "penguins (ice comets)",
+  owl: "owls (black hole)",
+  dragon: "baby dragons (meteor storm)",
   bunny: "bunnies",
   pup: "pups",
   kitty: "kitties",
@@ -747,7 +836,7 @@ function PetCollection(props: {
   const total = (): number => {
     const all = pets() ?? {};
     let sum = 0;
-    for (const k of PET_KINDS) sum += all[k] ?? 0;
+    for (const k of ALL_PETS) sum += all[k] ?? 0;
     return sum;
   };
   return (
@@ -757,7 +846,7 @@ function PetCollection(props: {
           🏠 Your pet collection ({total()} rescued)
         </div>
         <div class="flex flex-wrap justify-center gap-2">
-          <For each={PET_KINDS}>
+          <For each={ALL_PETS}>
             {(k) => (
               <span
                 class={cn(

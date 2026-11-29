@@ -36,7 +36,8 @@ export type ShopId =
   | "garden"
   | "zoo"
   | "zooDecor"
-  | "questHero";
+  | "questHero"
+  | "shipHangar";
 
 /** users/{uid} field each shop's ownership map is stored under. */
 export const OWNED_FIELD: Record<ShopId, string> = {
@@ -54,6 +55,7 @@ export const OWNED_FIELD: Record<ShopId, string> = {
   zoo: "ownedZooAnimals",
   zooDecor: "ownedZooDecor",
   questHero: "ownedQuestHeroes",
+  shipHangar: "ownedShipParts",
 };
 
 /** users/{uid} field for the "currently equipped/selected" id, if the shop has one. */
@@ -120,6 +122,17 @@ export const CATALOGS: Record<ShopId, Record<string, CatalogItem>> = {
     samurai: { price: 90, requiresLessonGroup: "all-keys" },
     engineer: { price: 90, requiresLessonGroup: "all-keys" },
     cleric: { price: 90, requiresLessonGroup: "all-keys" },
+  },
+  // Rescue Ship hangar: ship looks and small upgrades. Mirrors frontend
+  // games/rescue-ship/ship-hangar.ts (HANGAR_ITEMS).
+  shipHangar: {
+    "look-ruby": { price: 30 },
+    "look-mint": { price: 30 },
+    "look-gold": { price: 50 },
+    "look-shadow": { price: 50 },
+    "up-cell": { price: 80, requiresLessonGroup: "home-row" },
+    "up-hull": { price: 80, requiresLessonGroup: "top-row" },
+    "up-magnet": { price: 80, requiresLessonGroup: "bottom-row" },
   },
   // My Zoo decorations. Mirrors frontend games/zoo/zoo-decor.ts.
   zooDecor: {

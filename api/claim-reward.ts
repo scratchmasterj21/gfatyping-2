@@ -591,6 +591,12 @@ const SHIP_PET_KEYS = new Set([
   "hamster",
   "duck",
   "turtle",
+  // rare pets, one per kind of zone
+  "fox",
+  "jelly",
+  "penguin",
+  "owl",
+  "dragon",
   "golden",
 ]);
 

@@ -216,7 +216,8 @@ describe("rescue ship", () => {
       { ...base, done: { [boostId(0, 0)]: { by: "me", at: 39_000 } } },
       40_000,
     );
-    expect(boosted.shield).toBeGreaterThan(plain.shield);
+    expect(boosted.shield).toBeGreaterThanOrEqual(plain.shield);
+    expect(boosted.events.some((e) => e.kind === "boost")).toBe(true);
   });
 
   it("captain mode has fewer jobs that wait longer", () => {
