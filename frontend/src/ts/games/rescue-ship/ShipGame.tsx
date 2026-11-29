@@ -21,6 +21,7 @@ import { ASTEROID_ART, PET_ART, SHIP_ART } from "./ship-art";
 import {
   BOSS_INFO,
   boostId,
+  breakMissAt,
   memberIndex,
   PART_INFO,
   POWER_INFO,
@@ -36,6 +37,7 @@ import {
   STATION_INFO,
   stationOf,
   STATIONS,
+  stopAt,
   Task,
   ZONE_INFO,
   ZoneKind,
@@ -86,7 +88,6 @@ const FX_MS: Record<FxKind, number> = {
 
 /** Perfect jobs in a row for a shield boost. */
 const COMBO_FULL = 5;
-const BREAK_URGENT_MS = 25_000;
 
 const normalize = (raw: string): string =>
   raw.toLowerCase().replace(/\s+/g, " ").replace(/^ /, "");
@@ -224,7 +225,7 @@ export function ShipGame(props: {
       ? task.word
       : (task.steps[stepOf(task)] ?? task.word);
   const deadline = (task: Task): number =>
-    task.kind === "break" ? task.at + BREAK_URGENT_MS : task.at + task.window;
+    task.kind === "break" ? breakMissAt(task) : task.at + task.window;
 
   const isMine = (task: Task): boolean =>
     task.kind !== "hands" &&
@@ -232,8 +233,14 @@ export function ShipGame(props: {
     task.kind !== "shop" &&
     !sent().has(task.id) &&
     (captain() || task.station === "any" || task.station === myStation());
+  /** at a stop the jobs wait while the crew votes and shops */
+  const atStop = (): boolean => stopAt(t()) !== undefined;
   const myTasks = createMemo(() =>
-    props.view.open.filter(isMine).sort((a, b) => deadline(a) - deadline(b)),
+    atStop()
+      ? []
+      : props.view.open
+          .filter(isMine)
+          .sort((a, b) => deadline(a) - deadline(b)),
   );
   /** all-hands calls still waiting for me */
   const myCalls = createMemo(() =>

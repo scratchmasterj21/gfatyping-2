@@ -434,6 +434,31 @@ const VOTE_MS = 9000;
 /** a vote / buy typed just as the stop closes still counts */
 const STOP_GRACE_MS = 2500;
 
+/** The stop at the end of zone `zi` (0 or 1): no jobs while the crew picks. */
+export const stopOf = (zi: number): { from: number; to: number } => {
+  const from = (zi + 1) * FLY_MS - VOTE_FROM_END;
+  return { from, to: from + VOTE_MS };
+};
+// a function: FLY_MS is set further down the file
+const stops = (): { from: number; to: number }[] => [stopOf(0), stopOf(1)];
+/** the stop going on at `t`, if any */
+export const stopAt = (t: number): { from: number; to: number } | undefined =>
+  stops().find((s) => t >= s.from && t < s.to);
+/** how much of [a, b) is spent at a stop */
+const stopTime = (a: number, b: number): number =>
+  stops().reduce(
+    (sum, s) => sum + Math.max(0, Math.min(b, s.to) - Math.max(a, s.from)),
+    0,
+  );
+/** a time that falls in a stop moves to its end */
+const afterStop = (t: number): number => stopAt(t)?.to ?? t;
+/** an unfixed break counts as missed this long after it broke (stops paused) */
+export const breakMissAt = (task: Task): number =>
+  stops().reduce(
+    (end, s) => (task.at < s.from && end > s.from ? end + s.to - s.from : end),
+    task.at + BREAK_MISS_MS,
+  );
+
 export type BossKind =
   | "whale"
   | "octopus"
@@ -1176,7 +1201,30 @@ export function shipTasks(
       task.window = Math.max(task.window, fit(task.word));
     }
   }
-  return tasks.sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
+
+  // the stops are quiet: no new jobs while the crew votes and shops, and
+  // jobs already on screen wait (their time stops too)
+  const quiet: Task[] = [];
+  for (const task of tasks) {
+    if (task.kind === "vote" || task.kind === "shop" || task.kind === "hands") {
+      quiet.push(task);
+      continue;
+    }
+    const stop = stopAt(task.at);
+    if (stop !== undefined) {
+      // asteroids and shield words just skip the stop; the rest come after
+      if (task.kind === "hazard" || task.kind === "charge") continue;
+      task.at = stop.to + 500;
+    } else if (task.kind !== "break") {
+      for (const s of stops()) {
+        if (task.at < s.from && task.at + task.window > s.from) {
+          task.window += s.to - s.from;
+        }
+      }
+    }
+    quiet.push(task);
+  }
+  return quiet.sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
 }
 
 /** A combo shield boost's task id (unique per crew slot). */
@@ -1233,7 +1281,7 @@ function helperDoneAt(
   const rng = seededRandom(seed ^ hashString(task.id));
   if (task.kind === "break") {
     const wait = mode === "normal" ? 5000 : mode === "autopilot" ? 9000 : 14000;
-    return task.at + wait + rng() * 5000;
+    return afterStop(task.at + wait + rng() * 5000);
   }
   const base = task.kind === "charge" ? 0.5 : 0.8;
   // the auto-pilot that covers for an idle player is not as good, and a
@@ -1241,8 +1289,10 @@ function helperDoneAt(
   const chance =
     mode === "normal" ? base : mode === "autopilot" ? base * 0.55 : base * 0.9;
   if (rng() > chance) return undefined;
-  if (mode === "backup") return task.at + task.window * (0.7 + rng() * 0.25);
-  return task.at + 900 + rng() * task.window * 0.7;
+  if (mode === "backup") {
+    return afterStop(task.at + task.window * (0.7 + rng() * 0.25));
+  }
+  return afterStop(task.at + 900 + rng() * task.window * 0.7);
 }
 
 export type ShipEvent = {
@@ -1460,7 +1510,7 @@ export function shipView(
     const helperAt = helperOn
       ? helperDoneAt(setup.seed, task, mode)
       : task.kind === "break"
-        ? task.at + BREAK_MISS_MS + 2000
+        ? afterStop(breakMissAt(task) + 2000)
         : undefined;
     let done: { at: number; by: string } | undefined;
     if (inTime(playerAt) && fact !== undefined) {
@@ -1483,11 +1533,11 @@ export function shipView(
     // a player who stops answering gets a helper
     if (slot !== null && human !== null && !helperOn) {
       const missDeadline =
-        task.kind === "break" ? task.at + BREAK_MISS_MS : task.at + window;
+        task.kind === "break" ? breakMissAt(task) : task.at + window;
       const missed =
         done === undefined
           ? missDeadline <= t
-          : task.kind === "break" && done.at > task.at + BREAK_MISS_MS;
+          : task.kind === "break" && done.at > breakMissAt(task);
       if (done !== undefined && !missed) {
         misses[slot] = 0;
       } else if (missed) {
@@ -1665,6 +1715,7 @@ export function shipView(
       }
       if (task.part === "leak") {
         for (let lt = task.at + LEAK_EVERY_MS; lt < end; lt += LEAK_EVERY_MS) {
+          if (stopAt(lt) !== undefined) continue;
           events.push({ t: lt, kind: "leak", taskId: task.id });
         }
       }
@@ -1762,11 +1813,14 @@ export function shipView(
   const drain = (from: number, to: number): number => {
     let goo = 0;
     for (const z of gooZones) {
-      goo += Math.max(0, Math.min(to, z.end) - Math.max(from, z.start));
+      const a = Math.max(from, z.start);
+      const b = Math.min(to, z.end);
+      if (b > a) goo += b - a - stopTime(a, b);
     }
     const rate =
       setup.captain === undefined ? SHIELD_DRAIN_PER_S : CAPTAIN_DRAIN_PER_S;
-    return ((to - from + goo * (GOO_DRAIN - 1)) / 1000) * rate;
+    const flying = to - from - stopTime(from, to);
+    return ((flying + goo * (GOO_DRAIN - 1)) / 1000) * rate;
   };
 
   const byId = byIdEarly;

@@ -13,6 +13,8 @@ import {
   shipTasks,
   shipView,
   START_HP,
+  stopAt,
+  stopOf,
 } from "../../src/ts/games/rescue-ship/ship-rules";
 
 const setupFor = (seed = 3, label = "Easy"): ShipSetup => ({
@@ -218,6 +220,39 @@ describe("rescue ship", () => {
     );
     expect(boosted.shield).toBeGreaterThanOrEqual(plain.shield);
     expect(boosted.events.some((e) => e.kind === "boost")).toBe(true);
+  });
+
+  it("the stops are quiet: no new jobs, timers and shield wait", () => {
+    for (const captain of [false, true]) {
+      const setup: ShipSetup = captain
+        ? { ...setupFor(4, "Medium"), crew: buildCrew([]), captain: "me" }
+        : setupFor(4, "Medium");
+      const tasks = shipTasks(4, setup.difficulty, { captain });
+      for (const zi of [0, 1]) {
+        const s = stopOf(zi);
+        for (const task of tasks) {
+          if (["vote", "shop", "hands"].includes(task.kind)) continue;
+          expect(stopAt(task.at)).toBeUndefined();
+          // anything on screen when the stop opens still has time after it
+          if (task.kind !== "break" && task.at < s.from) {
+            const end = task.at + task.window;
+            expect(end <= s.from || end >= s.to).toBe(true);
+          }
+        }
+        // the crew does every job
+        const all: ShipFacts = { startAt: 0, done: {}, hands: {} };
+        for (const task of tasks) {
+          if (task.kind === "hands") all.hands[task.id] = { me: task.at + 900 };
+          else if (task.kind !== "vote" && task.kind !== "shop") {
+            all.done[task.id] = { by: "me", at: task.at + 900 };
+          }
+        }
+        const before = shipView(setup, tasks, all, s.from).shield;
+        const after = shipView(setup, tasks, all, s.to - 1).shield;
+        expect(before).toBeGreaterThan(0);
+        expect(after).toBe(before);
+      }
+    }
   });
 
   it("captain mode has fewer jobs that wait longer", () => {
