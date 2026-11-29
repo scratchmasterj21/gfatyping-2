@@ -67,6 +67,9 @@ export type Actor = {
   seed: number;
   /** resting height of the body (it bobs while walking) */
   bodyY: number;
+  /** how far it may wander from the centre */
+  roamX: number;
+  roamZ: number;
 };
 
 function sprite(
@@ -271,10 +274,15 @@ const DIET_COLOR = {
 export function createActor(
   species: ZooSpecies,
   i: number,
-  opts: { sign?: boolean } = {},
+  opts: {
+    sign?: boolean;
+    /** no pen floor or fence (the pen visit builds its own home) */
+    bare?: boolean;
+    roam?: { x: number; z: number };
+  } = {},
 ): Actor {
   const now = performance.now() / 1000;
-  const pen = buildPen(species, opts);
+  const pen = opts.bare === true ? new THREE.Group() : buildPen(species, opts);
   const rig = buildAnimal(species);
   rig.root.scale.setScalar(ANIMAL_SCALE);
   rig.height *= ANIMAL_SCALE;
@@ -333,6 +341,8 @@ export function createActor(
     hopStart: 0,
     seed: i * 1.7,
     bodyY: rig.body.position.y,
+    roamX: opts.roam?.x ?? ROAM_X,
+    roamZ: opts.roam?.z ?? ROAM_Z,
   };
 }
 
@@ -340,8 +350,8 @@ function decide(a: Actor, t: number): void {
   const r = Math.random();
   if (r < 0.55) {
     a.mode = "walk";
-    a.tx = (Math.random() * 2 - 1) * ROAM_X;
-    a.tz = (Math.random() * 2 - 1) * ROAM_Z;
+    a.tx = (Math.random() * 2 - 1) * a.roamX;
+    a.tz = (Math.random() * 2 - 1) * a.roamZ;
     a.until = t + 8;
   } else if (r < 0.72) {
     a.mode = "hop";

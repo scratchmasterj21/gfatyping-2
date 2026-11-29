@@ -30,6 +30,8 @@ type Props = {
   /** false pauses the 3D drawing (window closed) */
   active: boolean;
   onMove?: (id: ZooSpecies | ZooDecorId, pos: ZooPenPosition) => void;
+  /** tapping a pen (not the animal) visits it */
+  onVisit?: (species: ZooSpecies) => void;
 };
 
 /**
@@ -60,6 +62,7 @@ export function ZooMap3D(props: Props): JSXElement {
           goldenBowls={props.goldenBowls}
           active={props.active}
           onMove={props.onMove}
+          onVisit={props.onVisit}
         />
       </Suspense>
     </Show>

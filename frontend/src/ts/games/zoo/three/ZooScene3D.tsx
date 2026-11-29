@@ -49,6 +49,8 @@ export default function ZooScene3D(props: {
   goldenBowls?: boolean;
   active: boolean;
   onMove?: (id: ItemId, pos: ZooPenPosition) => void;
+  /** tapping a pen's ground (not the animal) visits that pen */
+  onVisit?: (species: ZooSpecies) => void;
 }): JSXElement {
   let host: HTMLDivElement | undefined;
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
@@ -337,6 +339,12 @@ export default function ZooScene3D(props: {
       return;
     }
     for (const h of hit(e)) {
+      const pen = h.object.userData["pen"] as ZooSpecies | undefined;
+      if (pen !== undefined && props.onVisit !== undefined) {
+        sfx.pop();
+        props.onVisit(pen);
+        return;
+      }
       const species = h.object.userData["actor"] as ZooSpecies | undefined;
       if (species === undefined) continue;
       const a = actors.find((x) => x.species === species);

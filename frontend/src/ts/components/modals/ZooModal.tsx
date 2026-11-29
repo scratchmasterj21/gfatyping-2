@@ -5,6 +5,7 @@ import {
   For,
   JSXElement,
   Match,
+  on,
   onCleanup,
   Show,
   Switch,
@@ -40,6 +41,7 @@ import { ZooAction } from "../../games/zoo/ZooAnimal";
 import { CareReward, ZooCarePanel } from "../../games/zoo/ZooCarePanel";
 import { ZooAnimalLook } from "../../games/zoo/ZooMap";
 import { ZooMap3D } from "../../games/zoo/ZooMap3D";
+import { ZooPenVisit } from "../../games/zoo/ZooPenVisit";
 import { ZooShopPanel } from "../../games/zoo/ZooShopPanel";
 import { useBuyGuard } from "../../hooks/useBuyGuard";
 import { getAllProgress } from "../../lessons/lesson-progress";
@@ -75,6 +77,12 @@ export function ZooModal(): JSXElement {
   const isOpen = (): boolean => isModalOpen("Zoo");
   const [tab, setTab] = createSignal<"zoo" | "shop">("zoo");
   const [editing, setEditing] = createSignal(false);
+  /** the pen being visited (close-up of one animal), if any */
+  const [penVisit, setPenVisit] = createSignal<ZooSpecies | null>(null);
+  const visitPen = (s: ZooSpecies): void => {
+    setEditing(false);
+    setPenVisit(s);
+  };
   const [job, setJob] = createSignal<ZooCareJob | null>(null);
   // care animations playing right now (species -> action)
   const [acting, setActing] = createSignal<
@@ -89,6 +97,56 @@ export function ZooModal(): JSXElement {
   createEffect(() => {
     if (!isOpen()) setZooVisit(undefined);
   });
+  // a new zoo (or closing the window) leaves the pen visit
+  createEffect(
+    on([isOpen, () => zooVisit()?.uid], () => setPenVisit(null), {
+      defer: true,
+    }),
+  );
+  /** the visit, or the zoo map with a row of pens to visit */
+  const mapOrVisit = (map: () => JSXElement): JSXElement => (
+    <Show
+      when={(() => {
+        const s = penVisit();
+        return s !== null && zoo().animals.includes(s) ? s : undefined;
+      })()}
+      keyed
+      fallback={
+        <>
+          {map()}
+          <Show when={!editing()}>
+            <div class="flex flex-wrap items-center gap-2 text-sm">
+              <span class="font-semibold text-sub">
+                <Fa icon="fa-search" class="mr-1 text-main" />
+                Visit a pen:
+              </span>
+              <For each={zoo().animals}>
+                {(s) => (
+                  <button
+                    type="button"
+                    class="cursor-pointer rounded-full bg-sub-alt px-3 py-1.5 font-bold text-text hover:bg-main hover:text-bg"
+                    onClick={() => visitPen(s)}
+                  >
+                    {ZOO_INFO[s].name}
+                  </button>
+                )}
+              </For>
+            </div>
+          </Show>
+        </>
+      }
+    >
+      {(s) => (
+        <ZooPenVisit
+          species={s}
+          animals={zoo().animals}
+          look={look}
+          onPick={visitPen}
+          onClose={() => setPenVisit(null)}
+        />
+      )}
+    </Show>
+  );
   const zooQuery = useQuery(() => ({
     queryKey: ["zooState", viewUid()],
     queryFn: async () => {
@@ -261,15 +319,18 @@ export function ZooModal(): JSXElement {
                   Last care: {lastCare() ?? "not yet"}
                 </span>
               </div>
-              <ZooMap3D
-                active={isOpen()}
-                animals={zoo().animals}
-                decor={zoo().decor}
-                goldenBowls={zoo().streak >= GOLDEN_BOWL_STREAK}
-                layout={zoo().layout}
-                look={look}
-                editing={false}
-              />
+              {mapOrVisit(() => (
+                <ZooMap3D
+                  active={isOpen() && penVisit() === null}
+                  animals={zoo().animals}
+                  decor={zoo().decor}
+                  goldenBowls={zoo().streak >= GOLDEN_BOWL_STREAK}
+                  layout={zoo().layout}
+                  look={look}
+                  editing={false}
+                  onVisit={visitPen}
+                />
+              ))}
             </div>
           </Match>
           <Match when={zooOff()}>
@@ -428,16 +489,19 @@ export function ZooModal(): JSXElement {
                   </p>
                 </Show>
 
-                <ZooMap3D
-                  active={isOpen()}
-                  animals={zoo().animals}
-                  decor={zoo().decor}
-                  goldenBowls={zoo().streak >= GOLDEN_BOWL_STREAK}
-                  layout={zoo().layout}
-                  look={look}
-                  editing={editing()}
-                  onMove={move}
-                />
+                {mapOrVisit(() => (
+                  <ZooMap3D
+                    active={isOpen() && penVisit() === null}
+                    animals={zoo().animals}
+                    decor={zoo().decor}
+                    goldenBowls={zoo().streak >= GOLDEN_BOWL_STREAK}
+                    layout={zoo().layout}
+                    look={look}
+                    editing={editing()}
+                    onMove={move}
+                    onVisit={visitPen}
+                  />
+                ))}
 
                 <Show when={zoo().animals.length === 1}>
                   <p class="text-center text-sm text-sub">
