@@ -32,6 +32,8 @@ export type QuestHeroState = {
   mapStars: Record<string, number>;
   /** Boss Rush cleared once (the 🏆 Boss Slayer title) */
   rushCleared: boolean;
+  /** Hero Trials: hero -> best stars (1-3) */
+  trialStars: Record<string, number>;
 };
 
 /** Boss Rush first clear. Mirrors BOSS_RUSH_CHEST in api/claim-reward.ts. */
@@ -39,20 +41,28 @@ export const BOSS_RUSH_CHEST = 50;
 
 const BOUGHT: HeroClass[] = HERO_SETS.flatMap((s) => s.heroes);
 
+/** A map of numbers from the user doc (anything else dropped). */
+function numbers(raw: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [k, v] of Object.entries((raw ?? {}) as Record<string, unknown>)) {
+    if (typeof v === "number") out[k] = v;
+  }
+  return out;
+}
+
 export function questHeroStateFromDoc(
   data: Record<string, unknown> | undefined,
 ): QuestHeroState {
   const raw = (data?.["ownedQuestHeroes"] ?? {}) as Record<string, unknown>;
   const rawStars = (data?.["questMapStars"] ?? {}) as Record<string, unknown>;
-  const mapStars: Record<string, number> = {};
-  for (const [k, v] of Object.entries(rawStars)) {
-    if (typeof v === "number") mapStars[k] = v;
-  }
+  const mapStars = numbers(rawStars);
+  const trialStars = numbers(data?.["heroTrialStars"]);
   return {
     coins: (data?.["coins"] as number | undefined) ?? 0,
     owned: BOUGHT.filter((h) => raw[h] === true),
     mapStars,
     rushCleared: data?.["bossRushCleared"] === true,
+    trialStars,
   };
 }
 
@@ -132,6 +142,28 @@ export async function claimQuestMapStage(
     return result;
   } catch (e) {
     console.error("Failed to save a map stage:", e);
+    return null;
+  }
+}
+
+/** Hero Trial result: saves the best stars, coins for each new star. */
+export async function claimHeroTrial(
+  hero: HeroClass,
+  stars: number,
+): Promise<{ stars: Record<string, number>; coins: number } | null> {
+  try {
+    const result = await callApi<{
+      stars: Record<string, number>;
+      coins: number;
+    }>("/api/claim-reward", {
+      type: "heroTrial",
+      category: hero,
+      score: stars,
+    });
+    if (result.coins > 0) invalidateCoinQueries();
+    return result;
+  } catch (e) {
+    console.error("Failed to save a hero trial:", e);
     return null;
   }
 }

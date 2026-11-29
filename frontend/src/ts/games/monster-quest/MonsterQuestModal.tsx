@@ -42,6 +42,7 @@ import { HERO_ART } from "./hero-art";
 import { HeroPicker, useQuestHeroes } from "./HeroPicker";
 import {
   claimBossRush,
+  claimHeroTrial,
   claimQuestMapStage,
   QUEST_LEVEL_STEPS,
 } from "./quest-heroes";
@@ -89,6 +90,7 @@ import {
   WEEKLY_DIFFICULTY,
   weeklyPlan,
 } from "./quest-rules";
+import { trialSetup, trialStars } from "./quest-trials";
 import { QuestBattle } from "./QuestBattle";
 import {
   formatQuestTime,
@@ -446,13 +448,34 @@ export function MonsterQuestModal(props: {
       mode() === "together" ? questAwards(st.heroes, st.stats) : [];
     const plan = untrack(setup)?.weekly;
     const stage = untrack(setup)?.stage;
+    const trial = untrack(setup)?.trial;
     const stars =
-      stage === undefined
-        ? questStars(st.won, st.heroes)
-        : stageStars(st.won, st.heroes);
+      trial !== undefined
+        ? trialStars(st, me?.slot ?? 0)
+        : stage === undefined
+          ? questStars(st.won, st.heroes)
+          : stageStars(st.won, st.heroes);
     const clearMs = clock() - startAt();
     setWeeklyNote(undefined);
     setChestNote(undefined);
+    if (trial !== undefined && stars > 0 && getAuthenticatedUser() !== null) {
+      const before = untrack(heroes.trialStars)[trial.hero] ?? 0;
+      if (stars > before) {
+        setChestNote("Saving your stars…");
+        void claimHeroTrial(trial.hero, stars).then((r) => {
+          if (r === null) {
+            setChestNote("Couldn't save your stars - check your connection.");
+            return;
+          }
+          heroes.setTrialStars(r.stars);
+          setChestNote(
+            r.coins > 0
+              ? `🎁 Trial stars: +${r.coins} coins!`
+              : `⭐ New best: ${stars} stars!`,
+          );
+        });
+      }
+    }
     const rushRun = untrack(setup)?.rush;
     if (rushRun !== undefined && st.won && getAuthenticatedUser() !== null) {
       setWeeklyNote("Sending your class time…");
@@ -513,16 +536,20 @@ export function MonsterQuestModal(props: {
     }
     setResult({
       headline: st.won
-        ? rushRun !== undefined
-          ? "Boss Rush cleared! 👑 You're a Boss Slayer!"
-          : stage !== undefined
-            ? "Stage cleared! 🎉"
-            : "Quest complete! 🎉"
-        : rushRun !== undefined
-          ? `You beat ${st.battle} of ${st.battles} bosses!`
-          : st.battle === st.battles - 1 && st.battles > 1
-            ? "So close! The boss won this time."
-            : "The monsters won this time!",
+        ? trial !== undefined
+          ? `Trial cleared! ${"⭐".repeat(stars)}`
+          : rushRun !== undefined
+            ? "Boss Rush cleared! 👑 You're a Boss Slayer!"
+            : stage !== undefined
+              ? "Stage cleared! 🎉"
+              : "Quest complete! 🎉"
+        : trial !== undefined
+          ? "Not this time - try the trial again!"
+          : rushRun !== undefined
+            ? `You beat ${st.battle} of ${st.battles} bosses!`
+            : st.battle === st.battles - 1 && st.battles > 1
+              ? "So close! The boss won this time."
+              : "The monsters won this time!",
       score,
       stars,
       stats: [
@@ -553,6 +580,23 @@ export function MonsterQuestModal(props: {
   };
 
   // ---------------------------------------------------------- solo
+  /** a hero's trial (solo, words at your level) */
+  const startTrial = (hero: HeroClass): void => {
+    setResult(null);
+    setCls(hero);
+    setSolo({
+      setup: trialSetup(
+        { uid: ME, name: getSnapshot()?.name ?? "You", cls: hero },
+        difficulty(),
+        Math.floor(Math.random() * 2 ** 31),
+      ),
+      startAt: Date.now() + START_PAUSE_MS,
+      inputs: [],
+      times: [],
+    });
+    setNow(Date.now());
+    setPhase("playing");
+  };
   const startSolo = (): void => {
     setResult(null);
     const player = { uid: ME, name: getSnapshot()?.name ?? "You", cls: cls() };
@@ -843,6 +887,11 @@ export function MonsterQuestModal(props: {
                       Boss Slayer, then race your class for the fastest time!
                     </li>
                     <li>
+                      🎯 Hero Trials: every hero you can play has a short
+                      challenge that shows off their skill - tap a hero, then
+                      &ldquo;Try the trial&rdquo; for up to ★★★ and coins.
+                    </li>
+                    <li>
                       🪙 Earn coins for up to {MONSTER_QUEST_PAID_RUNS_PER_DAY}{" "}
                       quests a day - more typing means more coins.
                     </li>
@@ -907,6 +956,11 @@ export function MonsterQuestModal(props: {
                   heroes={heroes}
                   selected={cls()}
                   onSelect={setCls}
+                  onTrial={
+                    mode() === "solo" && heroes.levelReady()
+                      ? startTrial
+                      : undefined
+                  }
                 />
               </GameSetupSection>
               <Show when={staff() && kind() === "free"}>
@@ -1063,10 +1117,19 @@ export function MonsterQuestModal(props: {
                 note={[weeklyNote(), chestNote(), claimNote(claim())]
                   .filter((n) => n !== undefined)
                   .join(" ")}
-                onPlayAgain={mode() === "solo" ? startSolo : undefined}
+                onPlayAgain={
+                  mode() !== "solo"
+                    ? undefined
+                    : () => {
+                        const t = untrack(setup)?.trial;
+                        if (t === undefined) startSolo();
+                        else startTrial(t.hero);
+                      }
+                }
                 onExit={() => {
                   // map stages go back to the map
-                  if (untrack(setup)?.stage !== undefined) {
+                  const run = untrack(setup);
+                  if (run?.stage !== undefined || run?.trial !== undefined) {
                     setResult(null);
                     setPhase("pick");
                   } else {

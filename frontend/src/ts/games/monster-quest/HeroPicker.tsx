@@ -47,6 +47,12 @@ import {
   HeroSetInfo,
   setOfHero,
 } from "./quest-rules";
+import {
+  TRIAL_SKILL_USES,
+  TRIAL_STAR_COINS,
+  TrialInfo,
+  TRIALS,
+} from "./quest-trials";
 
 export type QuestHeroes = {
   coins: () => number;
@@ -73,6 +79,9 @@ export type QuestHeroes = {
   rushOpen: () => boolean;
   rushCleared: () => boolean;
   setRushCleared: () => void;
+  /** Hero Trials best stars per hero */
+  trialStars: () => Record<string, number>;
+  setTrialStars: (stars: Record<string, number>) => void;
 };
 
 /** Owned heroes, coins, lesson unlocks and the teacher switch (all cached). */
@@ -83,7 +92,13 @@ export function useQuestHeroes(enabled: () => boolean): QuestHeroes {
     queryFn: async () => {
       const uid = getUserId();
       return uid === null
-        ? { coins: 0, owned: [], mapStars: {}, rushCleared: false }
+        ? {
+            coins: 0,
+            owned: [],
+            mapStars: {},
+            rushCleared: false,
+            trialStars: {},
+          }
         : getQuestHeroState(uid);
     },
     enabled: enabled() && isAuthenticated(),
@@ -136,6 +151,15 @@ export function useQuestHeroes(enabled: () => boolean): QuestHeroes {
         [QUEST_HEROES_KEY, getUserId()],
         (old) => (old === undefined ? old : { ...old, rushCleared: true }),
       ),
+    trialStars: () => heroQuery.data?.trialStars ?? {},
+    setTrialStars: (stars) =>
+      queryClient.setQueryData<QuestHeroState>(
+        [QUEST_HEROES_KEY, getUserId()],
+        (old) =>
+          old === undefined
+            ? old
+            : { ...old, trialStars: { ...old.trialStars, ...stars } },
+      ),
     buy: (itemId, label) => {
       void guardedBuy(itemId, async () => {
         const r = await buyQuestHero(itemId);
@@ -169,6 +193,8 @@ export function HeroPicker(props: {
   /** picked by someone else in the room */
   taken?: Set<HeroClass | undefined>;
   onSelect: (cls: HeroClass) => void;
+  /** solo only: start this hero's trial */
+  onTrial?: (cls: HeroClass) => void;
 }): JSXElement {
   const h = (): QuestHeroes => props.heroes;
   const isTaken = (c: HeroClass): boolean => props.taken?.has(c) === true;
@@ -198,6 +224,7 @@ export function HeroPicker(props: {
         heroes={h()}
         playingAs={props.selected}
         taken={isTaken(preview())}
+        onTrial={props.onTrial}
       />
       <div class="order-first grid content-start gap-2 md:order-none">
         <Show when={!h().heroesOff()}>
@@ -337,8 +364,11 @@ function HeroPanel(props: {
   heroes: QuestHeroes;
   playingAs: HeroClass;
   taken: boolean;
+  onTrial?: (cls: HeroClass) => void;
 }): JSXElement {
   const info = (): ClassInfo => CLASS_INFO[props.cls];
+  const trial = (): TrialInfo => TRIALS[props.cls];
+  const trialStars = (): number => h().trialStars()[props.cls] ?? 0;
   const h = (): QuestHeroes => props.heroes;
   const playable = (): boolean => h().canPlay(props.cls);
   const set = (): HeroSetInfo | undefined => setOfHero(props.cls);
@@ -437,6 +467,35 @@ function HeroPanel(props: {
               ? "✓ Your hero"
               : ""}
         </div>
+        <Show when={props.onTrial}>
+          {(start) => (
+            <div class="grid gap-1.5 rounded-xl border-2 border-main/40 bg-bg/60 px-3 py-2 text-sm">
+              <div class="flex items-center gap-2">
+                <b>🎯 Hero Trial</b>
+                <span class="ml-auto tracking-tight text-main">
+                  {"★".repeat(trialStars())}
+                  <span class="text-sub/60">
+                    {"☆".repeat(3 - trialStars())}
+                  </span>
+                </span>
+              </div>
+              <span class="text-xs text-sub">{trial().lesson}</span>
+              <span class="text-xs">
+                ★ win · ★ use {info().skill} {TRIAL_SKILL_USES} times · ★{" "}
+                {trial().goal}
+              </span>
+              <button
+                type="button"
+                class="press-3d min-h-10 cursor-pointer rounded-xl bg-main font-bold text-bg"
+                onClick={() => start()(props.cls)}
+              >
+                {trialStars() === 3
+                  ? "Play the trial again"
+                  : `Try the trial · 🎁 +${TRIAL_STAR_COINS} per new ★`}
+              </button>
+            </div>
+          )}
+        </Show>
       </Show>
     </div>
   );

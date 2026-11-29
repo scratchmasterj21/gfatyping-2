@@ -483,6 +483,14 @@ export type QuestSetup = {
   stage?: StageSetup;
   /** Boss Rush: bosses back to back, HP carries over */
   rush?: RushSetup;
+  /** Hero Trial: one battle against set monsters (see quest-trials.ts) */
+  trial?: TrialSetup;
+};
+
+export type TrialSetup = {
+  hero: HeroClass;
+  land: LandId;
+  monsters: MonsterKind[];
 };
 
 /** Boss Rush: this week's bosses, each in its own land. */
@@ -508,6 +516,8 @@ export const RUSH_FIGHTS = 4;
 export const RUSH_DIFFICULTY = "Hard";
 /** each rush boss is a bit smaller than a quest boss (there are 4) */
 const RUSH_BOSS_HP = 0.72;
+/** trial monsters are tougher so the battle lasts a few turns */
+const TRIAL_HP = 1.6;
 /** a longer rest between rush bosses */
 const RUSH_REST_HEAL = 0.5;
 
@@ -536,11 +546,13 @@ export type StageSetup = {
 export const battleCountFor = (setup: QuestSetup): number =>
   setup.rush !== undefined
     ? setup.rush.fights.length
-    : setup.stage === undefined
-      ? BATTLE_COUNT
-      : setup.stage.boss
-        ? 2
-        : 1;
+    : setup.trial !== undefined
+      ? 1
+      : setup.stage === undefined
+        ? BATTLE_COUNT
+        : setup.stage.boss
+          ? 2
+          : 1;
 
 // ---------------------------------------------------------------- weekly
 
@@ -3491,6 +3503,13 @@ export function runQuest(setup: QuestSetup, inputs: QuestInput[]): QuestState {
         m.atk = Math.round(m.atk * 1.08);
       }
     }
+    if (setup.trial !== undefined) {
+      // trials last a few turns: room to use the skill and chase the goal
+      for (const m of s.monsters) {
+        m.maxHp = Math.round(m.maxHp * TRIAL_HP);
+        m.hp = m.maxHp;
+      }
+    }
     if (rush !== undefined) {
       for (const m of s.monsters) {
         m.maxHp = Math.round(m.maxHp * RUSH_BOSS_HP);
@@ -3690,7 +3709,8 @@ export function runQuest(setup: QuestSetup, inputs: QuestInput[]): QuestState {
   if (twist !== undefined) s.twist = twist;
   if (twist === "giant") s.potions += 2;
   if (twist === "gold") s.gold += 25;
-  const fixedLand = weekly?.land ?? stage?.land ?? rush?.fights[0]?.land;
+  const fixedLand =
+    weekly?.land ?? stage?.land ?? rush?.fights[0]?.land ?? setup.trial?.land;
   const landChoice =
     fixedLand === undefined
       ? vote("land", landOptions())
@@ -3715,6 +3735,8 @@ export function runQuest(setup: QuestSetup, inputs: QuestInput[]): QuestState {
     // straight to the bosses: pick a super move first
     if (!levelUp()) return s;
     rushFight(0);
+  } else if (setup.trial !== undefined) {
+    startBattle(setup.trial.monsters);
   } else {
     // a plain map stage is one bigger battle; everything else starts small
     startBattle(

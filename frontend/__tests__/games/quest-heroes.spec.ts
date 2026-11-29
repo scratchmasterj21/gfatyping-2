@@ -61,6 +61,7 @@ describe("monster quest hero shop", () => {
       owned: ["rogue"],
       mapStars: { "home-index": 3 },
       rushCleared: false,
+      trialStars: {},
     });
     expect(canPlayHero("knight", [], true)).toBe(true);
     expect(canPlayHero("rogue", ["rogue"], false)).toBe(true);

@@ -472,6 +472,72 @@ async function claimBossRush(uid: string, res: VercelResponse): Promise<void> {
   }
 }
 
+/** Hero Trials: coins per new star. Mirrors TRIAL_STAR_COINS in quest-trials.ts. */
+const TRIAL_STAR_COINS = 5;
+/** Free Monster Quest heroes (FREE_HEROES in quest-rules.ts). */
+const FREE_QUEST_HEROES = new Set(["knight", "mage", "healer", "guardian"]);
+
+/**
+ * Monster Quest Hero Trial: save the hero's best stars (1-3) and pay
+ * TRIAL_STAR_COINS for each new star. Only for heroes you can play (free,
+ * or bought). heroTrialStars is an economy field.
+ */
+async function claimHeroTrial(
+  uid: string,
+  rawHero: unknown,
+  rawStars: unknown,
+  res: VercelResponse,
+): Promise<void> {
+  const stars = Math.floor(Number(rawStars ?? 0));
+  const hero = typeof rawHero === "string" ? rawHero : "";
+  const known = FREE_QUEST_HEROES.has(hero) || hero in CATALOGS.questHero;
+  if (!known || !Number.isFinite(stars) || stars < 1 || stars > 3) {
+    res.status(400).json({ stars: {}, coins: 0 });
+    return;
+  }
+  const db = getAdminApp().firestore();
+  const userRef = db.collection("users").doc(uid);
+  try {
+    let out: Record<string, number> = {};
+    let coins = 0;
+    let allowed = true;
+    await db.runTransaction(async (tx: admin.firestore.Transaction) => {
+      const data = ((await tx.get(userRef)).data() ?? {}) as Record<
+        string,
+        unknown
+      >;
+      const owned = (data["ownedQuestHeroes"] ?? {}) as Record<string, unknown>;
+      allowed = FREE_QUEST_HEROES.has(hero) || owned[hero] === true;
+      const old = (data["heroTrialStars"] ?? {}) as Record<string, unknown>;
+      out = {};
+      coins = 0;
+      for (const [k, v] of Object.entries(old)) {
+        if (typeof v === "number") out[k] = v;
+      }
+      if (!allowed) return;
+      const before = out[hero] ?? 0;
+      if (stars > before) {
+        coins = (stars - before) * TRIAL_STAR_COINS;
+        out[hero] = stars;
+        tx.set(
+          userRef,
+          {
+            heroTrialStars: { [hero]: stars },
+            coins: admin.firestore.FieldValue.increment(coins),
+          },
+          { merge: true },
+        );
+      }
+    });
+    res
+      .status(allowed ? 200 : 403)
+      .json({ stars: out, coins: allowed ? coins : 0 });
+  } catch (e) {
+    console.error("claim-reward (heroTrial) failed:", e);
+    res.status(500).json({ stars: {}, coins: 0 });
+  }
+}
+
 /** Type Racer garage points from one race (1st-3rd, Grand Prix win). */
 const MAX_RACER_POINTS = 8;
 
@@ -697,6 +763,10 @@ export default async function handler(
   }
   if (body.type === "balloonStars") {
     await claimBalloonStars(auth.uid, body.wave, body.score, res);
+    return;
+  }
+  if (body.type === "heroTrial") {
+    await claimHeroTrial(auth.uid, body.category, body.score, res);
     return;
   }
   if (body.type === "bossRush") {
