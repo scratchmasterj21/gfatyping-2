@@ -1,4 +1,5 @@
 import { collection, getDocs, query, where } from "firebase/firestore";
+import { GoalTest, isGoalTest } from "../constants/grade-goals";
 import { getDb } from "../firebase";
 
 export type StudentActivity = {
@@ -6,6 +7,8 @@ export type StudentActivity = {
   avgWpm: number;
   avgAcc: number;
   timeTypingSeconds: number;
+  /** standard timed tests in the period, for the grade goal */
+  goalTests: GoalTest[];
 };
 
 export const EMPTY_ACTIVITY: StudentActivity = {
@@ -13,6 +16,7 @@ export const EMPTY_ACTIVITY: StudentActivity = {
   avgWpm: 0,
   avgAcc: 0,
   timeTypingSeconds: 0,
+  goalTests: [],
 };
 
 type StoredResult = {
@@ -21,6 +25,11 @@ type StoredResult = {
   testDuration?: number;
   incompleteTestSeconds?: number;
   afkDuration?: number;
+  timestamp?: number;
+  mode?: string;
+  language?: string;
+  funbox?: unknown;
+  bailedOut?: boolean;
 };
 
 /**
@@ -47,6 +56,7 @@ export async function getStudentActivity(
   let wpmSum = 0;
   let accSum = 0;
   let timeTypingSeconds = 0;
+  const goalTests: GoalTest[] = [];
 
   for (const resultDoc of snap.docs) {
     const d = resultDoc.data() as StoredResult;
@@ -58,6 +68,13 @@ export async function getStudentActivity(
       (d.incompleteTestSeconds ?? 0) -
       (d.afkDuration ?? 0);
     timeTypingSeconds += Math.max(0, time);
+    if (isGoalTest(d) && (d.wpm ?? 0) > 0) {
+      goalTests.push({
+        wpm: d.wpm ?? 0,
+        acc: d.acc ?? 0,
+        timestamp: d.timestamp ?? 0,
+      });
+    }
   }
 
   return {
@@ -65,6 +82,7 @@ export async function getStudentActivity(
     avgWpm: testsTaken > 0 ? wpmSum / testsTaken : 0,
     avgAcc: testsTaken > 0 ? accSum / testsTaken : 0,
     timeTypingSeconds,
+    goalTests,
   };
 }
 

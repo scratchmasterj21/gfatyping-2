@@ -71,6 +71,10 @@ import {
 import { awardCoins } from "../../../coins";
 import { CLASS_IDS, GRADES } from "../../../constants/classes";
 import { useLocalStorage } from "../../../hooks/useLocalStorage";
+import {
+  getLessonSettingsCached,
+  gradeGoalsOf,
+} from "../../../lessons/lesson-settings";
 import { lessonGroups } from "../../../lessons/lessons-data";
 import { queryClient } from "../../../queries";
 import { listChampions, listHistoryForClass } from "../../../race/race-db";
@@ -93,6 +97,7 @@ import { H2 } from "../../common/Headers";
 import { Page } from "../../common/Page";
 import { HallOfChampions } from "../race/HallOfChampions";
 import { ActivityTab } from "./ActivityTab";
+import { GradeGoalsEditor } from "./GradeGoalsEditor";
 import { SideImageApprovals } from "./SideImageApprovals";
 import { StudentsTab } from "./StudentsTab";
 import { UsageTab } from "./UsageTab";
@@ -625,13 +630,15 @@ function ProgressTab(props: {
     row: StudentProgressRow,
   ): Promise<import("jspdf").jsPDF> => {
     const range = dateRange();
-    const [activity, lessonDetails, { buildStudentReportPdf }] =
+    const [activity, lessonDetails, { buildStudentReportPdf }, settings] =
       await Promise.all([
         getStudentActivity(row.uid, range.start, range.end),
         getStudentLessonDetails(row.uid),
         import("../../../classroom/progress-pdf"),
+        getLessonSettingsCached().catch(() => undefined),
       ]);
     return buildStudentReportPdf({
+      goals: gradeGoalsOf(settings),
       classId: props.classId,
       row,
       activity,
@@ -704,7 +711,7 @@ function ProgressTab(props: {
   const buildClassPdfDoc = async (): Promise<import("jspdf").jsPDF> => {
     const range = dateRange();
     const uids = props.rows.map((r) => r.uid);
-    const [activity, lessonDetailsEntries, { buildClassReportPdf }] =
+    const [activity, lessonDetailsEntries, { buildClassReportPdf }, settings] =
       await Promise.all([
         getClassActivity(uids, range.start, range.end),
         Promise.all(
@@ -713,8 +720,10 @@ function ProgressTab(props: {
           ),
         ),
         import("../../../classroom/progress-pdf"),
+        getLessonSettingsCached().catch(() => undefined),
       ]);
     return buildClassReportPdf({
+      goals: gradeGoalsOf(settings),
       classId: props.classId,
       rows: props.rows,
       activityByUid: activity,
@@ -1202,6 +1211,9 @@ function ProgressTab(props: {
               PDF date range affects practice stats only; use preview then Print
               → Save as PDF for conferences.
             </p>
+            <Show when={isCurrentUserAdmin()}>
+              <GradeGoalsEditor highlight={props.classId.slice(0, 2)} />
+            </Show>
           </div>
         </Show>
         <Show when={showAvatarWall()}>

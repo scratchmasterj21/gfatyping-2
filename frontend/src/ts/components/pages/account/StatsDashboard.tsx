@@ -5,10 +5,21 @@ import { createMemo, For, JSXElement, Show } from "solid-js";
 import { getEarnedAchievements } from "../../../achievements/achievements";
 import { achievements } from "../../../achievements/achievements-data";
 import { nextLevel, stillNeeds } from "../../../classroom/certificate-levels";
-import { goalForClass } from "../../../constants/grade-goals";
+import {
+  checkGoal,
+  GoalCheck,
+  goalForClass,
+  GradeGoal,
+  isGoalTest,
+} from "../../../constants/grade-goals";
 import { getAuthenticatedUser, getDb } from "../../../firebase";
 import { games } from "../../../games/games-data";
 import { getAllProgress } from "../../../lessons/lesson-progress";
+import {
+  getLessonSettingsCached,
+  gradeGoalsOf,
+  LESSON_SETTINGS_KEY,
+} from "../../../lessons/lesson-settings";
 import { lessonOrder } from "../../../lessons/lessons-data";
 import { getActivePage, isAuthenticated } from "../../../states/core";
 import { getSnapshot } from "../../../states/snapshot";
@@ -112,6 +123,47 @@ function GoalRow(props: {
       <Bar percent={props.percent} fill="main" bg="sub-alt" />
       <span class="text-sm text-sub">{props.detail}</span>
     </div>
+  );
+}
+
+const GOAL_EMOJI = {
+  none: "🏫",
+  notYet: "🏫",
+  meets: "✅",
+  exceeds: "🏆",
+} as const;
+
+/** Grade goal from the latest 3 timed tests. */
+function GradeGoalRow(props: {
+  goal: GradeGoal;
+  check: GoalCheck | undefined;
+}): JSXElement {
+  const c = (): GoalCheck =>
+    props.check ?? { status: "none", tests: 0, wpm: 0, acc: 0 };
+  const latest = (): string =>
+    `Your last ${c().tests === 1 ? "test" : `${c().tests} tests`}: ${Math.round(c().wpm)} wpm, ${Math.round(c().acc)}%`;
+  const detail = (): string => {
+    const goal = props.goal;
+    switch (c().status) {
+      case "none":
+        return "Take a timed test to check your grade goal!";
+      case "notYet":
+        return c().acc < goal.acc
+          ? `${latest()}. Type carefully to reach ${goal.acc}% accuracy!`
+          : `${latest()}. ${Math.ceil(goal.meets - c().wpm)} wpm more to reach your grade goal!`;
+      case "meets":
+        return `${latest()}. You meet your grade goal! Reach ${goal.exceeds} wpm to go above it.`;
+      case "exceeds":
+        return `${latest()}. You're above your grade goal - amazing!`;
+    }
+  };
+  return (
+    <GoalRow
+      emoji={GOAL_EMOJI[c().status]}
+      title={`Grade goal: ${props.goal.meets} wpm, ${props.goal.acc}% accuracy`}
+      percent={Math.min(100, (c().wpm / Math.max(1, props.goal.exceeds)) * 100)}
+      detail={detail()}
+    />
   );
 }
 
@@ -260,7 +312,15 @@ function WeekChart(props: { days: WeekDay[] }): JSXElement {
  * snapshot, the (shared, cached) lesson progress and one user doc.
  */
 export function StatsDashboard(props: {
-  results: { wpm: number; acc: number; timestamp: number }[];
+  results: {
+    wpm: number;
+    acc: number;
+    timestamp: number;
+    mode?: string;
+    language?: string;
+    funbox?: unknown;
+    bailedOut?: boolean;
+  }[];
 }): JSXElement {
   const open = (): boolean =>
     getActivePage() === "account" && isAuthenticated();
@@ -275,6 +335,12 @@ export function StatsDashboard(props: {
     queryFn: loadExtras,
     enabled: open(),
     staleTime: 5 * 60 * 1000,
+  }));
+  const settingsQuery = useQuery(() => ({
+    queryKey: LESSON_SETTINGS_KEY,
+    queryFn: getLessonSettingsCached,
+    enabled: open(),
+    staleTime: 30 * 60 * 1000,
   }));
   const earnedQuery = useQuery(() => ({
     queryKey: ["achievements"],
@@ -312,7 +378,15 @@ export function StatsDashboard(props: {
       raceWins: snap()?.raceWins ?? 0,
     }),
   );
-  const goal = createMemo(() => goalForClass(snap()?.classId));
+  const goal = createMemo(() =>
+    goalForClass(snap()?.classId, gradeGoalsOf(settingsQuery.data)),
+  );
+  const goalCheck = createMemo(() => {
+    const g = goal();
+    return g === undefined
+      ? undefined
+      : checkGoal(props.results.filter(isGoalTest), g);
+  });
   const nextCert = createMemo(() =>
     nextLevel({
       lessonsCompleted: lessons().completed,
@@ -375,18 +449,7 @@ export function StatsDashboard(props: {
         <div class="font-semibold text-text">🎯 Next goals</div>
         <div class="grid gap-2 md:grid-cols-2">
           <Show when={goal()}>
-            {(g) => (
-              <GoalRow
-                emoji="🏫"
-                title={`Grade goal: ${g().wpm} wpm`}
-                percent={Math.min(100, (best30().wpm / g().wpm) * 100)}
-                detail={
-                  best30().wpm >= g().wpm
-                    ? "You've reached your grade goal - amazing!"
-                    : `${Math.ceil(g().wpm - best30().wpm)} wpm more to reach your grade goal!`
-                }
-              />
-            )}
+            {(g) => <GradeGoalRow goal={g()} check={goalCheck()} />}
           </Show>
           <Show
             when={nextCert()}
@@ -433,7 +496,7 @@ export function StatsDashboard(props: {
 
       {/* charts */}
       <div class="grid gap-2 lg:grid-cols-2">
-        <SpeedChart series={speedSeries(props.results)} goal={goal()?.wpm} />
+        <SpeedChart series={speedSeries(props.results)} goal={goal()?.meets} />
         <WeekChart days={lastSevenDays(snap()?.activityDays)} />
       </div>
 

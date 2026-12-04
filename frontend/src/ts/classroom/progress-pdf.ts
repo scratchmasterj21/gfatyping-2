@@ -9,12 +9,22 @@ import {
   nextLevel,
   stillNeeds,
 } from "./certificate-levels";
+import {
+  GOAL_STATUS_LABEL,
+  GRADE_GOALS,
+  GoalCheck,
+  GoalStatus,
+  GradeGoal,
+  GradeGoals,
+  checkGoal,
+  goalForClass,
+} from "../constants/grade-goals";
 import { displayChar } from "./progress-format";
 import { buildReportComment } from "./report-comment";
 
 /**
  * Printable progress reports (A4 portrait) for parents and teachers.
- * Student report: an overview page (key results, certificate level,
+ * Student report: an overview page (key results, grade goal, certificate level,
  * curriculum progress, this period, habits, keys to practise and automatic
  * teacher's comments) plus a lesson-by-lesson page. The class report
  * adds a summary page of the whole class in front.
@@ -32,6 +42,7 @@ const MUTED: RGB = [110, 110, 120];
 const LINE: RGB = [215, 215, 222];
 const CARD: RGB = [246, 245, 250];
 const GOLD: RGB = [240, 180, 20];
+const ORANGE: RGB = [214, 110, 40];
 
 const PAGE_W = 210;
 const PAGE_H = 297;
@@ -225,6 +236,88 @@ function keyChips(doc: jsPDF, y: number, keys: string[]): number {
   return y + 10;
 }
 
+const STATUS_STYLE: Record<GoalStatus, { fill: RGB; text: RGB }> = {
+  exceeds: { fill: GOLD, text: INK },
+  meets: { fill: BRAND, text: [255, 255, 255] },
+  notYet: { fill: ORANGE, text: [255, 255, 255] },
+  none: { fill: CARD, text: MUTED },
+};
+
+/** Grade goal: status pill, speed bar with goal marks, one detail line. */
+function goalBand(
+  doc: jsPDF,
+  y: number,
+  check: GoalCheck,
+  goal: GradeGoal,
+): number {
+  const label = GOAL_STATUS_LABEL[check.status];
+  const style = STATUS_STYLE[check.status];
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(10);
+  const pw = Math.max(34, doc.getTextWidth(label) + 10);
+  doc.setFillColor(...style.fill);
+  doc.setDrawColor(...LINE);
+  doc.roundedRect(
+    M,
+    y - 1,
+    pw,
+    11,
+    5.5,
+    5.5,
+    check.status === "none" ? "FD" : "F",
+  );
+  setColor(doc, style.text);
+  doc.text(label, M + pw / 2, y + 6, { align: "center" });
+
+  // speed bar: 0 .. a bit past "exceeds"
+  const bx = M + pw + 8;
+  const bw = PAGE_W - M - bx;
+  const max = Math.max(goal.exceeds * 1.4, check.wpm * 1.05, 5);
+  const at = (wpm: number): number => bx + Math.min(1, wpm / max) * bw;
+  doc.setFillColor(...BRAND_LIGHT);
+  doc.roundedRect(bx, y + 3, bw, 4, 2, 2, "F");
+  if (check.wpm > 0) {
+    doc.setFillColor(...style.fill);
+    doc.roundedRect(bx, y + 3, Math.max(4, at(check.wpm) - bx), 4, 2, 2, "F");
+  }
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(7.5);
+  for (const [wpm, name] of [
+    [goal.meets, "meets"],
+    [goal.exceeds, "exceeds"],
+  ] as const) {
+    const x = at(wpm);
+    doc.setDrawColor(...INK);
+    doc.setLineWidth(0.4);
+    doc.line(x, y + 1.5, x, y + 8.5);
+    setColor(doc, MUTED);
+    doc.text(`${name} ${wpm}`, x, y + 0.5, { align: "center" });
+  }
+
+  // detail line
+  const parts =
+    check.status === "none"
+      ? [
+          "No timed typing tests in this period yet.",
+          `Goal: ${goal.meets}+ wpm with ${goal.acc}%+ accuracy.`,
+        ]
+      : [
+          `Speed ${Math.round(check.wpm)} wpm`,
+          `Accuracy ${Math.round(check.acc)}% (goal ${goal.acc}%+)`,
+          ...(check.startWpm !== undefined
+            ? [
+                `Growth ${Math.round(check.startWpm)} -> ${Math.round(check.wpm)} wpm this period`,
+              ]
+            : []),
+          `From the latest ${check.tests === 1 ? "timed test" : `${check.tests} timed tests`}`,
+        ];
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(9);
+  setColor(doc, INK);
+  doc.text(parts.join("   |   "), M, y + 17);
+  return y + 25;
+}
+
 /** Filled circles for earned stars (out of 3). */
 function drawStars(doc: jsPDF, x: number, y: number, stars: number): void {
   for (let i = 0; i < 3; i++) {
@@ -262,6 +355,7 @@ function addOverviewPage(
   lessonDetails: LessonDetailRow[],
   assignments: Assignment[],
   range: DateRange,
+  goals: GradeGoals,
 ): void {
   pageHeader(doc, "Student Progress Report");
 
@@ -321,6 +415,15 @@ function addOverviewPage(
     },
     { value: `${row.lessonStars}`, label: "Stars earned" },
   ]);
+
+  // grade goal, from the latest timed tests in the period
+  const goal = goalForClass(row.classId ?? classId, goals);
+  const check =
+    goal === undefined ? undefined : checkGoal(activity.goalTests, goal);
+  if (goal !== undefined && check !== undefined) {
+    y = sectionTitle(doc, y, "Grade goal");
+    y = goalBand(doc, y, check, goal);
+  }
 
   // curriculum
   y = sectionTitle(doc, y, "Curriculum progress");
@@ -401,6 +504,9 @@ function addOverviewPage(
     row,
     activity,
     totalLessons: lessonDetails.length,
+    ...(goal !== undefined && check !== undefined
+      ? { goal: { goal, check } }
+      : {}),
   });
   doc.setFont("helvetica", "normal");
   doc.setFontSize(10);
@@ -523,6 +629,8 @@ function addClassSummaryPage(
   classId: string,
   rows: StudentProgressRow[],
   range: DateRange,
+  goals: GradeGoals,
+  activityByUid: Record<string, StudentActivity>,
 ): void {
   pageHeader(doc, "Class Progress Summary");
   doc.setFont("helvetica", "bold");
@@ -546,7 +654,7 @@ function addClassSummaryPage(
     f: (r: StudentProgressRow) => number,
   ): number =>
     list.length === 0 ? 0 : list.reduce((n, r) => n + f(r), 0) / list.length;
-  const y = kpiCards(doc, 56, [
+  const yCards = kpiCards(doc, 56, [
     {
       value: `${Math.round(avg(typed, (r) => r.bestWpm))}`,
       label: "Avg best wpm",
@@ -565,7 +673,45 @@ function addClassSummaryPage(
     },
   ]);
 
+  const checks = new Map<string, GoalCheck>();
+  for (const r of rows) {
+    const goal = goalForClass(r.classId ?? classId, goals);
+    if (goal === undefined) continue;
+    checks.set(r.uid, checkGoal(activityByUid[r.uid]?.goalTests ?? [], goal));
+  }
+  const reached = [...checks.values()].filter(
+    (c) => c.status === "meets" || c.status === "exceeds",
+  ).length;
+  const classGoal = goalForClass(classId, goals);
+  let y = yCards;
+  if (checks.size > 0) {
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(10);
+    setColor(doc, INK);
+    doc.text(
+      `${reached} of ${plural(checks.size, "student")} meet or exceed the grade goal`,
+      M,
+      y,
+    );
+    if (classGoal !== undefined) {
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(8.5);
+      setColor(doc, MUTED);
+      doc.text(
+        `Goal: meets ${classGoal.meets} wpm, exceeds ${classGoal.exceeds} wpm, with ${classGoal.acc}%+ accuracy - from each student's latest 3 timed tests in the period.`,
+        M,
+        y + 5,
+      );
+    }
+    y += 11;
+  }
+
   const sorted = [...rows].sort((a, b) => a.name.localeCompare(b.name));
+  const goalCell = (uid: string): string => {
+    const c = checks.get(uid);
+    if (c === undefined || c.status === "none") return "-";
+    return `${GOAL_STATUS_LABEL[c.status].replace(" goal", "")} (${Math.round(c.wpm)})`;
+  };
   autoTable(doc, {
     startY: y,
     margin: { left: M, right: M, top: 34, bottom: 18 },
@@ -576,6 +722,7 @@ function addClassSummaryPage(
         "Accuracy",
         "Lessons",
         "Stars",
+        "Grade goal",
         "Level",
         "Last active",
       ],
@@ -586,6 +733,7 @@ function addClassSummaryPage(
       r.bestWpm > 0 ? `${Math.round(r.bestAcc)}%` : "-",
       `${r.lessonsCompleted}`,
       `${r.lessonStars}`,
+      goalCell(r.uid),
       levelLine(r).current?.name ?? "-",
       r.lastActive > 0 ? formatDay(r.lastActive) : "Not yet",
     ]),
@@ -603,7 +751,7 @@ function addClassSummaryPage(
       2: { halign: "right" },
       3: { halign: "right" },
       4: { halign: "right" },
-      6: { halign: "right" },
+      7: { halign: "right" },
     },
   });
 }
@@ -639,6 +787,8 @@ export type StudentReportInput = {
   lessonDetails: LessonDetailRow[];
   assignments: Assignment[];
   range: DateRange;
+  /** school grade goals (defaults when left out) */
+  goals?: GradeGoals;
 };
 
 /** One student's report: an overview page plus a lesson-by-lesson page. */
@@ -652,6 +802,7 @@ export function buildStudentReportPdf(input: StudentReportInput): jsPDF {
     input.lessonDetails,
     input.assignments,
     input.range,
+    input.goals ?? GRADE_GOALS,
   );
   addLessonPage(doc, input.row, input.lessonDetails);
   addFooters(doc);
@@ -665,12 +816,21 @@ export type ClassReportInput = {
   lessonDetailsByUid: Record<string, LessonDetailRow[]>;
   assignments: Assignment[];
   range: DateRange;
+  goals?: GradeGoals;
 };
 
 /** A class summary page, then 2 pages per student, as one PDF. */
 export function buildClassReportPdf(input: ClassReportInput): jsPDF {
   const doc = new jsPDF();
-  addClassSummaryPage(doc, input.classId, input.rows, input.range);
+  const goals = input.goals ?? GRADE_GOALS;
+  addClassSummaryPage(
+    doc,
+    input.classId,
+    input.rows,
+    input.range,
+    goals,
+    input.activityByUid,
+  );
   for (const row of input.rows) {
     doc.addPage();
     addOverviewPage(
@@ -681,6 +841,7 @@ export function buildClassReportPdf(input: ClassReportInput): jsPDF {
       input.lessonDetailsByUid[row.uid] ?? [],
       input.assignments,
       input.range,
+      goals,
     );
     addLessonPage(doc, row, input.lessonDetailsByUid[row.uid] ?? []);
   }

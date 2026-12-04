@@ -1,3 +1,4 @@
+import type { GoalCheck, GradeGoal } from "../constants/grade-goals";
 import type { StudentActivity } from "./activity-report";
 import type { StudentProgressRow } from "./assignments";
 import { earnedLevels, nextLevel, stillNeeds } from "./certificate-levels";
@@ -24,6 +25,8 @@ export type CommentInput = {
   >;
   activity: StudentActivity;
   totalLessons: number;
+  /** grade goal and its check, when the student has a grade */
+  goal?: { goal: GradeGoal; check: GoalCheck };
 };
 
 /** "Ann Smith" -> "Ann"; usernames like "AnnSmith" -> "Ann". */
@@ -96,6 +99,29 @@ function habitSentence(input: CommentInput): string {
   return s;
 }
 
+function goalSentence(
+  goal: NonNullable<CommentInput["goal"]>,
+  name: string,
+): string | undefined {
+  const { check } = goal;
+  const growth =
+    check.startWpm !== undefined && check.wpm - check.startWpm >= 2
+      ? ` and has grown from ${Math.round(check.startWpm)} to ${Math.round(check.wpm)} words per minute this period`
+      : "";
+  switch (check.status) {
+    case "none":
+      return undefined;
+    case "exceeds":
+      return `${name} is above the grade goal${growth} - excellent!`;
+    case "meets":
+      return `${name} meets the grade goal${growth}.`;
+    case "notYet":
+      return check.acc < goal.goal.acc
+        ? `${name} is working toward the grade goal${growth}; typing more carefully to reach ${goal.goal.acc}% accuracy is the next step.`
+        : `${name} is working toward the grade goal of ${goal.goal.meets} words per minute${growth}; regular practice will get there.`;
+  }
+}
+
 export function buildReportComment(input: CommentInput): string {
   const { row } = input;
   const name = firstNameOf(row.name);
@@ -103,6 +129,11 @@ export function buildReportComment(input: CommentInput): string {
 
   const skill = skillSentence(row);
   if (skill !== undefined) parts.push(skill);
+
+  if (input.goal !== undefined) {
+    const g = goalSentence(input.goal, name);
+    if (g !== undefined) parts.push(g);
+  }
 
   parts.push(habitSentence(input));
 

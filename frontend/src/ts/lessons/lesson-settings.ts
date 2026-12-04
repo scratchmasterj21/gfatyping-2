@@ -5,6 +5,13 @@ import {
   DEFAULT_THEME_POLICY,
   parseThemePolicy,
 } from "../controllers/theme-policy";
+import {
+  GRADE_GOALS,
+  GradeGoal,
+  GradeGoals,
+  parseGradeGoals,
+} from "../constants/grade-goals";
+import { Grade } from "../constants/classes";
 import { getDb } from "../firebase";
 import { queryClient } from "../queries";
 
@@ -15,6 +22,7 @@ import { queryClient } from "../queries";
  *   homeRowOff.students[uid] = true/false -> off / on, beating the class
  *   themes.classes[classId] = { mode: "kids" | "locked", theme? } (absent =
  *     any readable theme - see controllers/theme-policy.ts)
+ *   gradeGoals[G1..G6] = { meets, exceeds, acc } (absent = defaults)
  */
 export type LessonSettings = {
   homeRowOff: {
@@ -22,6 +30,7 @@ export type LessonSettings = {
     students: Record<string, boolean>;
   };
   themes: Record<string, ClassThemePolicy>;
+  gradeGoals: GradeGoals;
 };
 
 export const LESSON_SETTINGS_KEY = ["lessonSettings"];
@@ -63,6 +72,11 @@ export function parseLessonSettings(data: unknown): LessonSettings {
   return {
     homeRowOff: { classes: boolMap(r.classes), students: boolMap(r.students) },
     themes,
+    gradeGoals: parseGradeGoals(
+      data !== null && typeof data === "object"
+        ? (data as { gradeGoals?: unknown }).gradeGoals
+        : undefined,
+    ),
   };
 }
 
@@ -147,4 +161,22 @@ export async function setClassThemePolicy(
     },
     { merge: true },
   );
+}
+
+/** Grade goals, defaults until settings load. */
+export function gradeGoalsOf(settings: LessonSettings | undefined): GradeGoals {
+  return settings?.gradeGoals ?? GRADE_GOALS;
+}
+
+/** Admin only. */
+export async function setGradeGoal(
+  grade: Grade,
+  goal: GradeGoal,
+): Promise<void> {
+  await setDoc(
+    settingsRef(),
+    { gradeGoals: { [grade]: goal } },
+    { merge: true },
+  );
+  await queryClient.invalidateQueries({ queryKey: LESSON_SETTINGS_KEY });
 }

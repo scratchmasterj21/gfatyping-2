@@ -236,7 +236,7 @@ function GradeGoal(): JSXElement {
   const wpmPercent = (): number => {
     const g = goal();
     if (g === undefined) return 0;
-    return Math.min(100, (best().wpm / g.wpm) * 100);
+    return Math.min(100, (best().wpm / Math.max(1, g.meets)) * 100);
   };
   const accPercent = (): number => {
     const g = goal();
@@ -253,7 +253,7 @@ function GradeGoal(): JSXElement {
             <span class="justify-self-end">speed</span>
             <Bar percent={wpmPercent()} fill="main" bg="bg" />
             <span class="justify-self-start text-text">
-              {Math.round(best().wpm)} / {g().wpm} wpm
+              {Math.round(best().wpm)} / {g().meets} wpm
             </span>
             <span class="justify-self-end">accuracy</span>
             <Bar percent={accPercent()} fill="main" bg="bg" />
