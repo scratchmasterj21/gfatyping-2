@@ -16,7 +16,7 @@ import { getAuthenticatedUser, getDb } from "../../../firebase";
 import { games } from "../../../games/games-data";
 import { getAllProgress } from "../../../lessons/lesson-progress";
 import {
-  getLessonSettingsCached,
+  getLessonSettings,
   gradeGoalsOf,
   LESSON_SETTINGS_KEY,
 } from "../../../lessons/lesson-settings";
@@ -338,7 +338,7 @@ export function StatsDashboard(props: {
   }));
   const settingsQuery = useQuery(() => ({
     queryKey: LESSON_SETTINGS_KEY,
-    queryFn: getLessonSettingsCached,
+    queryFn: getLessonSettings,
     enabled: open(),
     staleTime: 30 * 60 * 1000,
   }));

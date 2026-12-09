@@ -4,7 +4,7 @@ import { createSignal, For, JSXElement, Show } from "solid-js";
 import { GRADES, Grade } from "../../../constants/classes";
 import { GRADE_GOALS, GradeGoal } from "../../../constants/grade-goals";
 import {
-  getLessonSettingsCached,
+  getLessonSettings,
   gradeGoalsOf,
   LESSON_SETTINGS_KEY,
   setGradeGoal,
@@ -26,7 +26,7 @@ const numClass =
 export function GradeGoalsEditor(props: { highlight?: string }): JSXElement {
   const settings = useQuery(() => ({
     queryKey: LESSON_SETTINGS_KEY,
-    queryFn: getLessonSettingsCached,
+    queryFn: getLessonSettings,
     staleTime: 30 * 60 * 1000,
   }));
   return (
