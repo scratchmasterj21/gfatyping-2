@@ -11,6 +11,8 @@ import {
 } from "solid-js";
 import { z } from "zod";
 
+import type { ReportSort } from "../../../classroom/progress-pdf";
+
 import { isCurrentUserAdmin } from "../../../auth";
 import {
   getClassActivity as getClassActivityDays,
@@ -105,6 +107,14 @@ import { WeekTab } from "./WeekTab";
 
 const inputClass =
   "w-full rounded border border-sub-alt bg-bg px-3 py-2 text-text outline-none focus:ring-2 focus:ring-sub";
+/** Class PDF order (labels kept here so jspdf stays out of the main chunk). */
+const REPORT_SORT_LABEL: Record<ReportSort, string> = {
+  name: "Name (A-Z)",
+  goal: "Grade goal, best first",
+  speed: "Speed, best first",
+  lessons: "Lessons passed, most first",
+};
+
 const selectClass =
   "rounded border border-sub-alt bg-bg px-2 py-1 text-text outline-none focus:ring-2 focus:ring-sub";
 const panelClass = "rounded-2xl bg-sub-alt p-4";
@@ -561,6 +571,7 @@ function ProgressTab(props: {
   );
   const [rangeEnd, setRangeEnd] = createSignal(formatDateInput(new Date()));
   const [downloadingAll, setDownloadingAll] = createSignal(false);
+  const [reportSort, setReportSort] = createSignal<ReportSort>("name");
   const [downloadingUid, setDownloadingUid] = createSignal<string | null>(null);
   const [previewingAll, setPreviewingAll] = createSignal(false);
   const [previewingUid, setPreviewingUid] = createSignal<string | null>(null);
@@ -724,6 +735,7 @@ function ProgressTab(props: {
       ]);
     return buildClassReportPdf({
       goals: gradeGoalsOf(settings),
+      sort: reportSort(),
       classId: props.classId,
       rows: props.rows,
       activityByUid: activity,
@@ -1170,6 +1182,20 @@ function ProgressTab(props: {
               />
             </div>
             <div class="flex flex-wrap items-center gap-2">
+              <label class="flex items-center gap-2 text-sm text-sub">
+                sort report by
+                <select
+                  class={selectClass}
+                  value={reportSort()}
+                  onChange={(e) =>
+                    setReportSort(e.currentTarget.value as ReportSort)
+                  }
+                >
+                  <For each={Object.keys(REPORT_SORT_LABEL) as ReportSort[]}>
+                    {(k) => <option value={k}>{REPORT_SORT_LABEL[k]}</option>}
+                  </For>
+                </select>
+              </label>
               <Button
                 text={previewingAll() ? "opening…" : "preview all (pdf)"}
                 fa={{ icon: "fa-eye" }}

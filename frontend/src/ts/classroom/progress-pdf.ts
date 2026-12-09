@@ -766,7 +766,6 @@ function addClassSummaryPage(
     y += 11;
   }
 
-  const sorted = [...rows].sort((a, b) => a.name.localeCompare(b.name));
   const goalCell = (uid: string): string => {
     const c = checks.get(uid);
     if (c === undefined || c.status === "none") return "-";
@@ -787,7 +786,7 @@ function addClassSummaryPage(
         "Last active",
       ],
     ],
-    body: sorted.map((r) => [
+    body: rows.map((r) => [
       formatName(r.name),
       r.bestWpm > 0 ? `${Math.round(r.bestWpm)} wpm` : "-",
       r.bestWpm > 0 ? `${Math.round(r.bestAcc)}%` : "-",
@@ -877,21 +876,80 @@ export type ClassReportInput = {
   assignments: Assignment[];
   range: DateRange;
   goals?: GradeGoals;
+  /** order of the summary table and the student pages (default name) */
+  sort?: ReportSort;
 };
+
+export type ReportSort = "name" | "goal" | "speed" | "lessons";
+
+const GOAL_RANK: Record<GoalStatus, number> = {
+  exceeds: 3,
+  meets: 2,
+  notYet: 1,
+  none: 0,
+};
+
+/** Students in report order; ties fall back to name. */
+export function sortReportRows(
+  rows: StudentProgressRow[],
+  activityByUid: Record<string, StudentActivity>,
+  classId: string,
+  goals: GradeGoals,
+  sort: ReportSort,
+): StudentProgressRow[] {
+  const check = (r: StudentProgressRow): GoalCheck | undefined => {
+    const goal = goalForClass(r.classId ?? classId, goals);
+    return goal === undefined
+      ? undefined
+      : checkGoal(activityByUid[r.uid]?.goalTests ?? [], goal);
+  };
+  const checks = new Map(rows.map((r) => [r.uid, check(r)]));
+  const wpm = (r: StudentProgressRow): number => checks.get(r.uid)?.wpm ?? 0;
+  const byName = (a: StudentProgressRow, b: StudentProgressRow): number =>
+    a.name.localeCompare(b.name);
+  const key = (r: StudentProgressRow): number[] => {
+    switch (sort) {
+      case "goal":
+        return [GOAL_RANK[checks.get(r.uid)?.status ?? "none"], wpm(r)];
+      case "speed":
+        return [wpm(r)];
+      case "lessons":
+        return [r.lessonsCompleted, r.lessonStars];
+      case "name":
+        return [];
+    }
+  };
+  return [...rows].sort((a, b) => {
+    const ka = key(a);
+    const kb = key(b);
+    for (let i = 0; i < ka.length; i++) {
+      const d = (kb[i] ?? 0) - (ka[i] ?? 0);
+      if (d !== 0) return d;
+    }
+    return byName(a, b);
+  });
+}
 
 /** A class summary page, then 2 pages per student, as one PDF. */
 export function buildClassReportPdf(input: ClassReportInput): jsPDF {
   const doc = new jsPDF();
   const goals = input.goals ?? GRADE_GOALS;
+  const rows = sortReportRows(
+    input.rows,
+    input.activityByUid,
+    input.classId,
+    goals,
+    input.sort ?? "name",
+  );
   addClassSummaryPage(
     doc,
     input.classId,
-    input.rows,
+    rows,
     input.range,
     goals,
     input.activityByUid,
   );
-  for (const row of input.rows) {
+  for (const row of rows) {
     doc.addPage();
     addOverviewPage(
       doc,
