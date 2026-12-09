@@ -26,6 +26,7 @@ const base = (
     avgWpm: 20,
     avgAcc: 94,
     timeTypingSeconds: 2700,
+    goalTests: [],
     ...activity,
   },
   totalLessons: 50,
@@ -38,32 +39,65 @@ describe("automatic report comments", () => {
     expect(firstNameOf("Cal")).toBe("Cal");
   });
 
-  it("describes progress, skill, habits, keys and the next goal", () => {
-    const c = buildReportComment(base());
-    expect(c).toContain("Anna has passed 18 of 50 lessons (36%)");
-    expect(c).toContain("Silver certificate (Confident Typist)");
-    expect(c).toContain("good, steady speed of 23 words per minute");
-    expect(c).toContain("good accuracy (96%)");
-    expect(c).toContain("very consistent (18 sessions, 45 minutes)");
-    expect(c).toContain("best streak of 11 days");
-    expect(c).toContain("Keys to focus on next: Q, Z and P.");
-    expect(c).toContain("Next goal: the Gold certificate");
-    expect(c).not.toMatch(/\b(he|she|his|her)\b/i);
+  const all = (c: { well: string[]; next: string[] }): string =>
+    [...c.well, ...c.next].join(" ");
+  const goal = (wpm: number, acc: number, startWpm?: number) => ({
+    goal: { meets: 15, exceeds: 20, acc: 90 },
+    check: {
+      status: (acc < 90 || wpm < 15
+        ? "notYet"
+        : wpm >= 20
+          ? "exceeds"
+          : "meets") as "notYet" | "meets" | "exceeds",
+      tests: 3,
+      wpm,
+      acc,
+      ...(startWpm !== undefined ? { startWpm } : {}),
+    },
+  });
+
+  it("splits doing well and next steps", () => {
+    const c = buildReportComment({ ...base(), goal: goal(22, 96, 15) });
+    expect(c.well).toContain(
+      "Anna has passed 18 of 50 lessons and reached the Silver certificate.",
+    );
+    expect(c.well).toContain(
+      "Anna is typing above the grade goal - excellent!",
+    );
+    expect(all(c)).toContain("grew from 15 to 22 words per minute");
+    expect(c.well).toContain("Accuracy is excellent.");
+    expect(c.well).toContain("Practice this period was very consistent.");
+    expect(all(c)).toContain("best streak of 11 days");
+    expect(c.next).toContain("Next goal: the Gold certificate.");
+    expect(all(c)).not.toMatch(/\b(he|she|his|her)\b/i);
   });
 
   it("gives accuracy advice and mentions stuck lessons", () => {
-    const c = buildReportComment(
-      base(
+    const c = buildReportComment({
+      ...base(
         {
-          bestAcc: 80,
           stuckLessons: [{ lessonId: "l7", name: "Pinky (q p)", attempts: 6 }],
         },
         { testsTaken: 3, timeTypingSeconds: 600 },
       ),
+      goal: goal(16, 82),
+    });
+    expect(c.next.join(" ")).toContain("reach 90% accuracy");
+    expect(c.next.join(" ")).toContain('"Pinky (q p)"');
+    expect(c.next).toContain(
+      "A little more regular practice will help progress faster.",
     );
-    expect(c).toContain("focus on correct keys before speed");
-    expect(c).toContain('working hard on "Pinky (q p)"');
-    expect(c).toContain("3 practice sessions this period");
+  });
+
+  it("asks for timed tests when there are none", () => {
+    const c = buildReportComment({
+      ...base(),
+      goal: {
+        goal: goal(0, 0).goal,
+        check: { status: "none", tests: 0, wpm: 0, acc: 0 },
+      },
+    });
+    expect(c.next.join(" ")).toContain("timed typing tests");
   });
 
   it("encourages a student who hasn't started", () => {
@@ -80,9 +114,9 @@ describe("automatic report comments", () => {
         { testsTaken: 0, timeTypingSeconds: 0 },
       ),
     );
-    expect(c).toContain("just getting started");
-    expect(c).toContain("no practice in this period");
-    expect(c).toContain("First goal: the Bronze certificate");
-    expect(c).not.toContain("words per minute");
+    expect(c.well.join(" ")).toContain("just getting started");
+    expect(c.next.join(" ")).toContain("10 minutes a day");
+    expect(c.next).toContain("First goal: the Bronze certificate.");
+    expect(all(c)).not.toContain("words per minute");
   });
 });

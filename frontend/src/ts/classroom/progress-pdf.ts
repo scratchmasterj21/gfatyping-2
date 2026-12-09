@@ -24,9 +24,9 @@ import { buildReportComment } from "./report-comment";
 
 /**
  * Printable progress reports (A4 portrait) for parents and teachers.
- * Student report: an overview page (key results, grade goal, certificate level,
- * curriculum progress, this period, habits, keys to practise and automatic
- * teacher's comments) plus a lesson-by-lesson page. The class report
+ * Student report: an overview page (grade goal first, then lessons and
+ * certificate level, practice this period, keys to practise and automatic
+ * "doing well / next steps" comments) plus a lesson-by-lesson page. The class report
  * adds a summary page of the whole class in front.
  */
 
@@ -43,6 +43,7 @@ const LINE: RGB = [215, 215, 222];
 const CARD: RGB = [246, 245, 250];
 const GOLD: RGB = [240, 180, 20];
 const ORANGE: RGB = [214, 110, 40];
+const ORANGE_LIGHT: RGB = [253, 236, 222];
 
 const PAGE_W = 210;
 const PAGE_H = 297;
@@ -54,17 +55,6 @@ function formatDay(ts: number): string {
     year: "numeric",
     month: "short",
     day: "numeric",
-  });
-}
-
-function formatDayTime(ts: number): string {
-  if (ts <= 0) return "Not yet";
-  return new Date(ts).toLocaleString("en-US", {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
   });
 }
 
@@ -243,7 +233,7 @@ const STATUS_STYLE: Record<GoalStatus, { fill: RGB; text: RGB }> = {
   none: { fill: CARD, text: MUTED },
 };
 
-/** Grade goal: status pill, speed bar with goal marks, one detail line. */
+/** Grade goal: status pill + speed bar, then speed / accuracy / growth cards. */
 function goalBand(
   doc: jsPDF,
   y: number,
@@ -253,32 +243,25 @@ function goalBand(
   const label = GOAL_STATUS_LABEL[check.status];
   const style = STATUS_STYLE[check.status];
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(10);
-  const pw = Math.max(34, doc.getTextWidth(label) + 10);
+  doc.setFontSize(11);
+  const pw = Math.max(38, doc.getTextWidth(label) + 12);
   doc.setFillColor(...style.fill);
   doc.setDrawColor(...LINE);
-  doc.roundedRect(
-    M,
-    y - 1,
-    pw,
-    11,
-    5.5,
-    5.5,
-    check.status === "none" ? "FD" : "F",
-  );
+  doc.roundedRect(M, y, pw, 12, 6, 6, check.status === "none" ? "FD" : "F");
   setColor(doc, style.text);
-  doc.text(label, M + pw / 2, y + 6, { align: "center" });
+  doc.text(label, M + pw / 2, y + 7.8, { align: "center" });
 
   // speed bar: 0 .. a bit past "exceeds"
   const bx = M + pw + 8;
   const bw = PAGE_W - M - bx;
   const max = Math.max(goal.exceeds * 1.4, check.wpm * 1.05, 5);
   const at = (wpm: number): number => bx + Math.min(1, wpm / max) * bw;
+  const barY = y + 5;
   doc.setFillColor(...BRAND_LIGHT);
-  doc.roundedRect(bx, y + 3, bw, 4, 2, 2, "F");
+  doc.roundedRect(bx, barY, bw, 4, 2, 2, "F");
   if (check.wpm > 0) {
     doc.setFillColor(...style.fill);
-    doc.roundedRect(bx, y + 3, Math.max(4, at(check.wpm) - bx), 4, 2, 2, "F");
+    doc.roundedRect(bx, barY, Math.max(4, at(check.wpm) - bx), 4, 2, 2, "F");
   }
   doc.setFont("helvetica", "normal");
   doc.setFontSize(7.5);
@@ -289,33 +272,106 @@ function goalBand(
     const x = at(wpm);
     doc.setDrawColor(...INK);
     doc.setLineWidth(0.4);
-    doc.line(x, y + 1.5, x, y + 8.5);
+    doc.line(x, barY - 1.5, x, barY + 5.5);
     setColor(doc, MUTED);
-    doc.text(`${name} ${wpm}`, x, y + 0.5, { align: "center" });
+    doc.text(`${name} ${wpm}`, x, barY - 2.5, { align: "center" });
   }
+  let cy = y + 19;
 
-  // detail line
-  const parts =
-    check.status === "none"
-      ? [
-          "No timed typing tests in this period yet.",
-          `Goal: ${goal.meets}+ wpm with ${goal.acc}%+ accuracy.`,
-        ]
-      : [
-          `Speed ${Math.round(check.wpm)} wpm`,
-          `Accuracy ${Math.round(check.acc)}% (goal ${goal.acc}%+)`,
-          ...(check.startWpm !== undefined
-            ? [
-                `Growth ${Math.round(check.startWpm)} -> ${Math.round(check.wpm)} wpm this period`,
-              ]
-            : []),
-          `From the latest ${check.tests === 1 ? "timed test" : `${check.tests} timed tests`}`,
-        ];
+  if (check.status === "none") {
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(9.5);
+    setColor(doc, INK);
+    doc.text(
+      "No timed typing tests in this period yet - three short timed tests in class will show where things stand.",
+      M,
+      cy,
+    );
+    cy += 6;
+  } else {
+    const growth =
+      check.startWpm === undefined
+        ? undefined
+        : Math.round(check.wpm) - Math.round(check.startWpm);
+    cy = kpiCards(doc, cy - 2, [
+      { value: `${Math.round(check.wpm)} wpm`, label: "Speed now" },
+      {
+        value: `${Math.round(check.acc)}%`,
+        label: `Accuracy (goal ${goal.acc}%+)`,
+      },
+      {
+        value:
+          growth === undefined ? "-" : `${growth > 0 ? "+" : ""}${growth} wpm`,
+        label:
+          check.startWpm === undefined
+            ? "Growth this period"
+            : `Growth (from ${Math.round(check.startWpm)} wpm)`,
+      },
+    ]);
+    cy -= 3;
+  }
   doc.setFont("helvetica", "normal");
-  doc.setFontSize(9);
-  setColor(doc, INK);
-  doc.text(parts.join("   |   "), M, y + 17);
-  return y + 25;
+  doc.setFontSize(8);
+  setColor(doc, MUTED);
+  const from =
+    check.tests === 0
+      ? ""
+      : `From the latest ${check.tests === 1 ? "timed test" : `${check.tests} timed tests`} in this period. `;
+  doc.text(
+    `${from}Grade goal: ${goal.meets} wpm meets, ${goal.exceeds} wpm exceeds, with ${goal.acc}%+ accuracy.`,
+    M,
+    cy,
+  );
+  return cy + 9;
+}
+
+/** "Doing well" / "Next steps" box. */
+function commentBox(
+  doc: jsPDF,
+  y: number,
+  comment: { well: string[]; next: string[] },
+): number {
+  const textW = CONTENT_W - 18;
+  const lineH = 4.9;
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(9.5);
+  const groups = [
+    { title: "Doing well", color: BRAND, items: comment.well },
+    { title: "Next steps", color: ORANGE, items: comment.next },
+  ]
+    .filter((g) => g.items.length > 0)
+    .map((g) => ({
+      ...g,
+      items: g.items.map((s) => doc.splitTextToSize(s, textW) as string[]),
+    }));
+  const h =
+    groups.reduce(
+      (sum, g) =>
+        sum + 7 + g.items.reduce((n, lines) => n + lines.length * lineH, 0),
+      0,
+    ) + 6;
+  doc.setFillColor(...CARD);
+  doc.setDrawColor(...LINE);
+  doc.setLineWidth(0.3);
+  doc.roundedRect(M, y - 2, CONTENT_W, h, 2, 2, "FD");
+  let cy = y + 4;
+  for (const g of groups) {
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(9.5);
+    setColor(doc, g.color);
+    doc.text(g.title.toUpperCase(), M + 6, cy);
+    cy += 5.5;
+    doc.setFont("helvetica", "normal");
+    setColor(doc, INK);
+    for (const lines of g.items) {
+      doc.setFillColor(...g.color);
+      doc.circle(M + 7.5, cy - 1.2, 0.8, "F");
+      doc.text(lines, M + 11, cy, { lineHeightFactor: 1.45 });
+      cy += lines.length * lineH;
+    }
+    cy += 1.5;
+  }
+  return y - 2 + h;
 }
 
 /** Filled circles for earned stars (out of 3). */
@@ -393,30 +449,9 @@ function addOverviewPage(
   doc.text("Certificate level", PAGE_W - M - bw / 2, y + 7, {
     align: "center",
   });
+  y += 20;
 
-  // key results
-  y = sectionTitle(doc, y + 18, "Key results");
-  const totalLessons = lessonDetails.length;
-  y = kpiCards(doc, y, [
-    {
-      value: row.bestWpm > 0 ? `${Math.round(row.bestWpm)}` : "-",
-      label: "Best words / min",
-    },
-    {
-      value: row.bestWpm > 0 ? `${Math.round(row.bestAcc)}%` : "-",
-      label: "Best accuracy",
-    },
-    {
-      value:
-        totalLessons > 0
-          ? `${row.lessonsCompleted}/${totalLessons}`
-          : `${row.lessonsCompleted}`,
-      label: "Lessons passed",
-    },
-    { value: `${row.lessonStars}`, label: "Stars earned" },
-  ]);
-
-  // grade goal, from the latest timed tests in the period
+  // 1. on track? grade goal from the latest timed tests in the period
   const goal = goalForClass(row.classId ?? classId, goals);
   const check =
     goal === undefined ? undefined : checkGoal(activity.goalTests, goal);
@@ -425,13 +460,14 @@ function addOverviewPage(
     y = goalBand(doc, y, check, goal);
   }
 
-  // curriculum
-  y = sectionTitle(doc, y, "Curriculum progress");
+  // 2. lessons
+  const totalLessons = lessonDetails.length;
+  y = sectionTitle(doc, y, "Lessons");
   y = progressBar(
     doc,
     y,
     totalLessons > 0 ? row.lessonsCompleted / totalLessons : 0,
-    `${row.lessonsCompleted} of ${totalLessons} lessons passed`,
+    `${row.lessonsCompleted} of ${totalLessons} lessons passed   |   ${plural(row.lessonStars, "star")}`,
     totalLessons > 0
       ? `${Math.round((row.lessonsCompleted / Math.max(1, totalLessons)) * 100)}% complete`
       : "",
@@ -451,28 +487,32 @@ function addOverviewPage(
           },
         )}.`;
   doc.text(doc.splitTextToSize(levelText, CONTENT_W) as string[], M, y);
-  y += 10;
+  y += 6;
+  if (row.stuckLessons.length > 0) {
+    const stuck = row.stuckLessons
+      .slice(0, 2)
+      .map((l) => `${l.name} (${plural(l.attempts, "try")})`)
+      .join(", ")
+      .replace(/tr(y)s\)/g, "tries)");
+    doc.setFont("helvetica", "bold");
+    setColor(doc, ORANGE);
+    doc.text("Needs practice:", M, y);
+    const lw = doc.getTextWidth("Needs practice: ");
+    doc.setFont("helvetica", "normal");
+    setColor(doc, INK);
+    doc.text(stuck, M + lw, y);
+    y += 6;
+  }
+  y += 4;
 
-  // this period + habits, side by side
+  // 3. practice this period (no all-time totals here)
   const colW = (CONTENT_W - 10) / 2;
-  const top = sectionTitle(doc, y, "This period            ");
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(11);
-  setColor(doc, BRAND);
-  doc.text("HABITS & ACTIVITY", M + colW + 10, y);
+  const top = sectionTitle(doc, y, "Practice this period");
   const assignmentsDone = assignments.filter(
     (a) => row.assignmentStatus[a.id] === true,
   ).length;
   const leftEnd = factList(doc, M, top, colW, [
     ["Practice sessions", `${activity.testsTaken}`],
-    [
-      "Average speed",
-      activity.testsTaken > 0 ? `${Math.round(activity.avgWpm)} wpm` : "-",
-    ],
-    [
-      "Average accuracy",
-      activity.testsTaken > 0 ? `${Math.round(activity.avgAcc)}%` : "-",
-    ],
     ["Time typing", formatDuration(activity.timeTypingSeconds)],
     [
       "Assignments done",
@@ -483,14 +523,12 @@ function addOverviewPage(
   ]);
   const rightEnd = factList(doc, M + colW + 10, top, colW, [
     ["Current streak", plural(row.streakLength, "day")],
-    ["Longest streak", plural(row.streakMaxLength, "day")],
-    ["Total time typing", formatDuration(row.timeTyping)],
-    ["Lesson attempts", `${row.lessonAttempts}`],
-    ["Last active", formatDayTime(row.lastActive)],
+    ["Best streak", plural(row.streakMaxLength, "day")],
+    ["Last active", row.lastActive > 0 ? formatDay(row.lastActive) : "Not yet"],
   ]);
   y = Math.max(leftEnd, rightEnd) + 4;
 
-  // keys
+  // 4. keys
   y = sectionTitle(doc, y, "Keys to practise");
   const keys = Object.entries(row.weakKeys)
     .sort((a, b) => b[1] - a[1])
@@ -498,29 +536,20 @@ function addOverviewPage(
     .map(([k]) => k);
   y = keyChips(doc, y + 1, keys);
 
-  // automatic comments, written from the results above
+  // 5. automatic comments
   y = sectionTitle(doc, y + 2, "Teacher's comments");
-  const comment = buildReportComment({
-    row,
-    activity,
-    totalLessons: lessonDetails.length,
-    ...(goal !== undefined && check !== undefined
-      ? { goal: { goal, check } }
-      : {}),
-  });
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(10);
-  const lines = doc.splitTextToSize(comment, CONTENT_W - 12) as string[];
-  const lineH = 5.2;
-  const boxH = lines.length * lineH + 9;
-  doc.setFillColor(...CARD);
-  doc.setDrawColor(...LINE);
-  doc.setLineWidth(0.3);
-  doc.roundedRect(M, y - 2, CONTENT_W, boxH, 2, 2, "FD");
-  doc.setFillColor(...BRAND);
-  doc.rect(M, y + 1, 1.2, boxH - 6, "F");
-  setColor(doc, INK);
-  doc.text(lines, M + 6, y + 4.5, { lineHeightFactor: 1.45 });
+  commentBox(
+    doc,
+    y,
+    buildReportComment({
+      row,
+      activity,
+      totalLessons,
+      ...(goal !== undefined && check !== undefined
+        ? { goal: { goal, check } }
+        : {}),
+    }),
+  );
 }
 
 function addLessonPage(
@@ -536,12 +565,13 @@ function addLessonPage(
   doc.text(formatName(row.name), M, 38);
 
   const attempted = lessonDetails.filter((l) => l.attempts > 0);
-  const notStarted = lessonDetails.length - attempted.length;
+  const notStarted = lessonDetails.filter((l) => l.attempts === 0);
+  const stuckIds = new Set(row.stuckLessons.map((l) => l.lessonId));
   doc.setFont("helvetica", "normal");
   doc.setFontSize(9.5);
   setColor(doc, MUTED);
   doc.text(
-    `${attempted.length} lessons practised  |  ${lessonDetails.filter((l) => l.completed).length} passed  |  ${notStarted} not started yet`,
+    `${attempted.length} lessons practised  |  ${lessonDetails.filter((l) => l.completed).length} passed  |  ${notStarted.length} not started yet  |  best speed ${row.bestWpm > 0 ? `${Math.round(row.bestWpm)} wpm` : "-"}`,
     M,
     44,
   );
@@ -563,7 +593,7 @@ function addLessonPage(
     body:
       attempted.length > 0
         ? attempted.map((l) => [
-            l.name,
+            stuckIds.has(l.lessonId) ? `${l.name}  (needs practice)` : l.name,
             "",
             l.bestWpm > 0 ? `${Math.round(l.bestWpm)} wpm` : "-",
             l.bestAcc > 0 ? `${Math.round(l.bestAcc)}%` : "-",
@@ -598,6 +628,14 @@ function addLessonPage(
       5: { halign: "right" },
       6: { halign: "right" },
     },
+    didParseCell: (data) => {
+      if (data.section !== "body") return;
+      const lesson = attempted[data.row.index];
+      if (lesson !== undefined && stuckIds.has(lesson.lessonId)) {
+        data.cell.styles.fillColor = ORANGE_LIGHT;
+        if (data.column.index === 0) data.cell.styles.textColor = ORANGE;
+      }
+    },
     didDrawCell: (data) => {
       if (data.section !== "body" || data.column.index !== 1) return;
       const lesson = attempted[data.row.index];
@@ -611,16 +649,38 @@ function addLessonPage(
     },
   });
 
-  const y = getFinalY(doc, 49) + 7;
+  let y = getFinalY(doc, 49) + 7;
   if (y < PAGE_H - 24) {
     doc.setFont("helvetica", "normal");
     doc.setFontSize(8);
     setColor(doc, MUTED);
     doc.text(
-      "Stars: 1 = passed, 2 = good, 3 = excellent (speed and accuracy goals for the student's grade).",
+      "Stars: 1 = passed, 2 = good, 3 = excellent (speed and accuracy goals for the student's grade). Orange rows: tried 5+ times without passing yet.",
       M,
       y,
+      { maxWidth: CONTENT_W },
     );
+    y += 12;
+  }
+
+  // lessons still to come
+  if (notStarted.length > 0 && y < PAGE_H - 40) {
+    y = sectionTitle(doc, y, "Coming up next");
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(9);
+    setColor(doc, INK);
+    const lines = doc.splitTextToSize(
+      notStarted.map((l) => l.name).join("   |   "),
+      CONTENT_W,
+    ) as string[];
+    const room = Math.floor((PAGE_H - 22 - y) / 5);
+    const shown = lines.slice(0, Math.max(1, room));
+    doc.text(shown, M, y, { lineHeightFactor: 1.5 });
+    if (shown.length < lines.length) {
+      doc.setFont("helvetica", "italic");
+      setColor(doc, MUTED);
+      doc.text("...and more", M, y + shown.length * 5);
+    }
   }
 }
 
