@@ -513,7 +513,10 @@ function addOverviewPage(
   ).length;
   const leftEnd = factList(doc, M, top, colW, [
     ["Practice sessions", `${activity.testsTaken}`],
-    ["Time typing", formatDuration(activity.timeTypingSeconds)],
+    [
+      "Typing time (tests + lessons)",
+      formatDuration(activity.timeTypingSeconds),
+    ],
     [
       "Assignments done",
       assignments.length > 0
