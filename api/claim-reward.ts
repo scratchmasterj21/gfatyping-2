@@ -30,6 +30,12 @@ import {
   shipGalaxyPayout,
 } from "./_lib/ship-galaxy.js";
 import { ARCADE_REQUIRES, arcadeMax, arcadePayout } from "./_lib/arcade.js";
+import {
+  MISSION_CATEGORIES,
+  missionBonusFor,
+  MissionStreak,
+  nextMissionStreak,
+} from "./_lib/daily-missions.js";
 import { tokyoDateString } from "./_lib/time.js";
 import {
   typingQuestDepthPayout,
@@ -158,6 +164,71 @@ async function claimHouseChore(
   } catch (e) {
     console.error("claim-reward (houseChore) failed:", e);
     res.status(500).json({ claimed: false, coins: 0 });
+  }
+}
+
+/**
+ * Today's missions bonus: all 3 daily practice items done today (their
+ * dates are server-written in practiceRewardDates). Once a Japan day; the
+ * streak (missionStreak) and the date are economy fields.
+ */
+async function claimDailyMissions(
+  uid: string,
+  res: VercelResponse,
+): Promise<void> {
+  const db = getAdminApp().firestore();
+  const userRef = db.collection("users").doc(uid);
+  const today = tokyoDateString();
+  const yesterday = tokyoDateString(Date.now() - 24 * 60 * 60 * 1000);
+  try {
+    const out = await db.runTransaction(
+      async (tx: admin.firestore.Transaction) => {
+        const data = (await tx.get(userRef)).data() ?? {};
+        const dates = (data["practiceRewardDates"] ?? {}) as Record<
+          string,
+          unknown
+        >;
+        const old = data["missionStreak"] as MissionStreak | undefined;
+        if (dates["missions"] === today) {
+          return {
+            claimed: false,
+            coins: 0,
+            streak: old?.days ?? 0,
+            ready: true,
+          };
+        }
+        if (!MISSION_CATEGORIES.every((c) => dates[c] === today)) {
+          return {
+            claimed: false,
+            coins: 0,
+            streak: old?.days ?? 0,
+            ready: false,
+          };
+        }
+        const streak = nextMissionStreak(
+          typeof old?.days === "number" && typeof old.last === "string"
+            ? old
+            : undefined,
+          today,
+          yesterday,
+        );
+        const coins = missionBonusFor(streak.days);
+        tx.set(
+          userRef,
+          {
+            practiceRewardDates: { missions: today },
+            missionStreak: streak,
+            coins: admin.firestore.FieldValue.increment(coins),
+          },
+          { merge: true },
+        );
+        return { claimed: true, coins, streak: streak.days, ready: true };
+      },
+    );
+    res.status(200).json(out);
+  } catch (e) {
+    console.error("claim-reward (dailyMissions) failed:", e);
+    res.status(500).json({ claimed: false, coins: 0, streak: 0, ready: false });
   }
 }
 
@@ -996,6 +1067,10 @@ export default async function handler(
   }
   if (body.type === "racerGarage") {
     await claimRacerGarage(auth.uid, body.score, res);
+    return;
+  }
+  if (body.type === "dailyMissions") {
+    await claimDailyMissions(auth.uid, res);
     return;
   }
   if (body.type === "houseChore") {

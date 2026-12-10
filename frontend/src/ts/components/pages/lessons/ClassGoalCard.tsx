@@ -20,6 +20,10 @@ export function ClassGoalCard(props: {
   reward: string;
   /** what this student added (weekly goals only) */
   mine?: number;
+  /** the automatic weekly challenge (no teacher goal) */
+  auto?: boolean;
+  /** most extra typing vs last week */
+  improved?: { name: string; gainMin: number }[];
 }): JSXElement {
   const weekly = (): boolean => props.kind !== "stars";
   const pct = (): number =>
@@ -45,7 +49,11 @@ export function ClassGoalCard(props: {
       <div class="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
           <div class="text-2xl font-bold text-text sm:text-3xl">
-            {done() ? "🎉 We did it!" : "🚀 Our class goal"}
+            {done()
+              ? "🎉 We did it!"
+              : props.auto === true
+                ? "🚀 This week's class challenge"
+                : "🚀 Our class goal"}
           </div>
           <div class="mt-1 text-lg text-sub">
             {emoji()} {props.goal}{" "}
@@ -126,6 +134,22 @@ export function ClassGoalCard(props: {
           </Show>
         </div>
       </div>
+
+      <Show when={weekly() && (props.improved?.length ?? 0) > 0}>
+        <div class="mt-4 flex flex-wrap items-center gap-2 border-t-2 border-bg pt-3">
+          <span class="text-base font-bold text-text">
+            🌱 Most improved this week:
+          </span>
+          <For each={props.improved}>
+            {(p, i) => (
+              <span class="rounded-full bg-bg px-3 py-1 text-sm font-bold text-text">
+                {["🥇", "🥈", "🥉"][i()] ?? "⭐"} {p.name}{" "}
+                <span class="text-main">+{p.gainMin} min</span>
+              </span>
+            )}
+          </For>
+        </div>
+      </Show>
     </section>
   );
 }

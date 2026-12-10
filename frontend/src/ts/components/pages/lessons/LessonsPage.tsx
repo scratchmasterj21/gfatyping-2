@@ -33,6 +33,7 @@ import {
   wordListTokens,
 } from "../../../classroom/assignments";
 import {
+  autoClassGoal,
   getClassGoals,
   goalCurrent,
   goalKind,
@@ -93,6 +94,10 @@ import {
   ALL_KEYS_GROUPS,
   allKeysGroupsDone,
 } from "../../../lessons/achievements";
+import {
+  claimDailyMissions,
+  liveMissionStreak,
+} from "../../../lessons/daily-missions";
 import {
   checkpointLockMessage,
   checkpointProgressKey,
@@ -163,6 +168,7 @@ import { Page } from "../../common/Page";
 import { RankRow } from "../leaderboard/RankRow";
 import { AdventureMap, MapStopState } from "./AdventureMap";
 import { ClassGoalCard } from "./ClassGoalCard";
+import { DailyMissions, Mission } from "./DailyMissions";
 import { DailyPracticeCards } from "./DailyPracticeCards";
 import { KanaPracticeModal } from "./KanaPracticeModal";
 import { LessonCard } from "./LessonCard";
@@ -1293,6 +1299,8 @@ export function LessonsPage(): JSXElement {
           lastSeenAssignmentsAt: 0,
           seenAchievementIds: [],
           practiceRewardDates: {},
+          missionsDate: "",
+          missionStreak: { days: 0, last: "" },
         };
       }
       return getUserLessonStats(uid);
@@ -1323,10 +1331,6 @@ export function LessonsPage(): JSXElement {
     enabled: isOpen() && isAuthenticated() && classId() !== undefined,
     staleTime: 1000 * 60 * 30,
   }));
-  const hasClassGoal = (): boolean => {
-    const id = classId();
-    return id !== undefined && classGoalsQuery.data?.[id] !== undefined;
-  };
   const classCompareQuery = useQuery(() => ({
     queryKey: ["classCompare", grade()],
     queryFn: async () => getClassCompare(grade() as string),
@@ -1334,7 +1338,7 @@ export function LessonsPage(): JSXElement {
       isOpen() &&
       isAuthenticated() &&
       grade() !== undefined &&
-      (tab() === "me" || (tab() === "learn" && hasClassGoal())),
+      (tab() === "me" || tab() === "learn"),
     staleTime: 1000 * 60 * 5,
   }));
 
@@ -1390,9 +1394,13 @@ export function LessonsPage(): JSXElement {
   const classGoal = createMemo(() => {
     const id = classId();
     if (id === undefined) return undefined;
-    const goal = classGoalsQuery.data?.[id];
     const entry = classCompareQuery.data?.entries.find((e) => e.classId === id);
-    if (goal === undefined || entry === undefined) return undefined;
+    if (entry === undefined || classGoalsQuery.data === undefined) {
+      return undefined;
+    }
+    // a teacher's goal, or the automatic weekly class challenge
+    const set = classGoalsQuery.data[id];
+    const goal = set ?? autoClassGoal(entry.studentCount);
     const kind = goalKind(goal);
     const mine =
       kind === "stars"
@@ -1409,6 +1417,8 @@ export function LessonsPage(): JSXElement {
       goal: goal.stars,
       reward: goal.reward,
       mine,
+      auto: set === undefined,
+      improved: entry.improved ?? [],
     };
   });
 
@@ -1935,6 +1945,70 @@ export function LessonsPage(): JSXElement {
         | undefined
     )?.adaptive === localDateString();
 
+  // ---- today's missions: the 3 daily practice items + an all-done bonus ----
+  const missions = createMemo((): Mission[] => {
+    const today = localDateString();
+    const dates = userStatsQuery.data?.practiceRewardDates;
+    const r = practiceRecommendation();
+    return [
+      {
+        id: "next",
+        emoji: "🚀",
+        title: "Your next step",
+        detail: r?.title ?? "Your next lesson",
+        done: dates?.recommendation === today,
+        onStart: () => r?.onStart(),
+      },
+      {
+        id: "challenge",
+        emoji: "⚡",
+        title: "Daily challenge",
+        detail: dailyChallenge().lessonName,
+        done: dailyChallenge().done,
+        onStart: () => void launchDailyChallenge(),
+      },
+      {
+        id: "review",
+        emoji: "🎯",
+        title: "Weak-key review",
+        detail: "A short drill on the keys you miss most",
+        done: adaptiveDoneToday(),
+        onStart: () => void reviewWeakKeys(),
+      },
+    ];
+  });
+  const missionsPaidToday = (): boolean =>
+    userStatsQuery.data?.missionsDate === localDateString();
+  const missionStreak = (): number => {
+    const s = userStatsQuery.data?.missionStreak;
+    if (s === undefined) return 0;
+    const yesterday = localDateString(new Date(Date.now() - 86_400_000));
+    return liveMissionStreak(s, localDateString(), yesterday);
+  };
+  // all 3 done: collect the bonus once (the server re-checks every mission)
+  let missionClaimFor = "";
+  createEffect(() => {
+    if (!isOpen() || !isAuthenticated() || missionsPaidToday()) return;
+    if (!missions().every((m) => m.done)) return;
+    const today = localDateString();
+    if (missionClaimFor === today) return;
+    missionClaimFor = today;
+    void claimDailyMissions()
+      .then((r) => {
+        if (r.claimed) {
+          showSuccessNotification(
+            `🎉 All missions done! +${r.coins} coins · 🔥 ${r.streak} ${r.streak === 1 ? "day" : "days"} in a row`,
+          );
+        } else if (!r.ready) {
+          missionClaimFor = "";
+        }
+        void userStatsQuery.refetch();
+      })
+      .catch(() => {
+        missionClaimFor = "";
+      });
+  });
+
   const tabBadges = createMemo((): Partial<Record<LessonsTab, string>> => {
     if (!isAuthenticated()) return {};
     const assignmentsLeft = (assignmentsQuery.data ?? []).filter(
@@ -2026,6 +2100,15 @@ export function LessonsPage(): JSXElement {
               )}
             </Show>
 
+            <Show when={isAuthenticated() && userStatsQuery.data !== undefined}>
+              <DailyMissions
+                missions={missions()}
+                streak={missionStreak()}
+                bonusPaid={missionsPaidToday()}
+                loading={reviewLoading() || lessonGameLoading()}
+              />
+            </Show>
+
             <Show when={classGoal()} keyed>
               {(g) => (
                 <ClassGoalCard
@@ -2035,6 +2118,8 @@ export function LessonsPage(): JSXElement {
                   goal={g.goal}
                   reward={g.reward}
                   mine={g.mine}
+                  auto={g.auto}
+                  improved={g.improved}
                 />
               )}
             </Show>

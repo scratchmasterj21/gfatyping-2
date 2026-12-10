@@ -510,6 +510,8 @@ export type ClassCompareEntry = {
   weekLessons?: number;
   /** typing seconds this Japan week */
   weekTypingSec?: number;
+  /** most extra typing vs last week (api/_lib/most-improved.ts) */
+  improved?: { name: string; gainMin: number }[];
   rank: number;
 };
 

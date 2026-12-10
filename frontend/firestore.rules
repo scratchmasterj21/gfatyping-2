@@ -38,7 +38,7 @@ service cloud.firestore {
         'ownedKeyboardSkins', 'ownedKeypressEffects', 'ownedSideImageSets',
         'ownedAnimalAvatars', 'ownedGardenItems',
         'houseGreetingDate',
-        'practiceRewardDates', 'typingQuestBonusRepeatClears',
+        'practiceRewardDates', 'missionStreak', 'typingQuestBonusRepeatClears',
         'typingQuestDepthBonusDate', 'typingQuestDepthBonusCoins',
         'typingQuestBestWave',
         'typingQuestFastQualifiers',

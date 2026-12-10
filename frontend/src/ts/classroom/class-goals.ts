@@ -74,6 +74,18 @@ export const GOAL_KIND_EMOJI: Record<ClassGoalKind, string> = {
 
 export type ClassGoals = Record<string, ClassGoal>;
 
+/** Minutes per student in the automatic weekly goal (no teacher goal set). */
+export const AUTO_GOAL_MINUTES_PER_STUDENT = 30;
+
+/** The weekly class challenge every class gets until a teacher sets one. */
+export function autoClassGoal(studentCount: number): ClassGoal {
+  return {
+    kind: "weekMinutes",
+    stars: Math.max(30, studentCount * AUTO_GOAL_MINUTES_PER_STUDENT),
+    reward: "",
+  };
+}
+
 const MAX_REWARD_LENGTH = 60;
 
 function goalsRef(): ReturnType<typeof doc> {

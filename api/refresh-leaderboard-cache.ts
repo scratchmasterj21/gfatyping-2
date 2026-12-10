@@ -1,6 +1,7 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import admin from "firebase-admin";
 
+import { Improved, mostImproved } from "./_lib/most-improved.js";
 import { tokyoDateString, tokyoWeekId } from "./_lib/time.js";
 
 // Reads the entire `users` collection to rank the grade/school classroom
@@ -9,6 +10,12 @@ import { tokyoDateString, tokyoWeekId } from "./_lib/time.js";
 // (via the Admin SDK, which bypasses firestore.rules) may write the cache;
 // see the `leaderboardCache` rule in frontend/firestore.rules.
 const TTL_MS = 5 * 60 * 1000;
+/**
+ * Class comparison (class goal cards on every student's Learn tab): longer,
+ * and one recompute fills all grades, to keep full user scans rare on the
+ * Spark plan. Each student's own minutes show live on the card anyway.
+ */
+const CLASS_COMPARE_TTL_MS = 15 * 60 * 1000;
 const WPM_MODE2_OPTIONS = ["15", "30", "60"] as const;
 type WpmMode2 = (typeof WPM_MODE2_OPTIONS)[number];
 const DEFAULT_WPM_MODE2: WpmMode2 = "30";
@@ -318,6 +325,8 @@ type ClassPairEntry = {
   weekLessons: number;
   /** typing seconds this Japan week */
   weekTypingSec: number;
+  /** up to 3 students with the most extra typing vs last week */
+  improved: Improved[];
   rank: number;
 };
 
@@ -385,6 +394,7 @@ function rankClassPairs(
         totalStars,
         avgStars: members.length > 0 ? totalStars / members.length : 0,
         ...weekTotals(members, dates),
+        improved: mostImproved(members, dates),
       };
     })
     .sort(
@@ -485,7 +495,10 @@ export default async function handler(
   const cached = await cacheRef.get();
   if (cached.exists) {
     const data = cached.data() as CachedResult;
-    if (Date.now() - data.computedAt < TTL_MS) {
+    if (
+      Date.now() - data.computedAt <
+      (isClassCompare ? CLASS_COMPARE_TTL_MS : TTL_MS)
+    ) {
       res.status(200).json({
         count: data.count,
         pageSize: data.pageSize,
@@ -509,9 +522,22 @@ export default async function handler(
     );
 
   if (isClassCompare) {
-    const result = rankClassPairs(students, grade as string);
-    const record: CachedResult = { ...result, computedAt: Date.now() };
-    await cacheRef.set(withoutUndefined(record));
+    // one scan of the users fills every grade's cache (class goal cards
+    // ask for this often - see CLASS_COMPARE_TTL_MS)
+    const grades = new Set(students.map((s) => gradeOf(s.classId as string)));
+    grades.add(grade as string);
+    const computedAt = Date.now();
+    const batch = db.batch();
+    let result = { count: 0, pageSize: 0, entries: [] as ClassPairEntry[] };
+    for (const g of grades) {
+      const r = rankClassPairs(students, g);
+      if (g === grade) result = r;
+      batch.set(
+        db.collection("leaderboardCache").doc(`classCompare_${g}`),
+        withoutUndefined({ ...r, computedAt } as CachedResult),
+      );
+    }
+    await batch.commit();
     res.status(200).json(result);
     return;
   }

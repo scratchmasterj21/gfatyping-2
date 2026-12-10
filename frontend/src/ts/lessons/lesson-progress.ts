@@ -667,6 +667,9 @@ export async function getUserLessonStats(uid: string): Promise<{
   lastSeenAssignmentsAt: number;
   seenAchievementIds: string[];
   practiceRewardDates: Partial<Record<PracticeRewardCategory, string>>;
+  /** today's missions bonus: the day it was last paid, and the streak */
+  missionsDate: string;
+  missionStreak: { days: number; last: string };
 }> {
   try {
     const userRef = doc(collection(getDb(), "users"), uid);
@@ -694,6 +697,11 @@ export async function getUserLessonStats(uid: string): Promise<{
           (data["practiceRewardDates"] as Partial<
             Record<PracticeRewardCategory, string>
           > | null) ?? {},
+        missionsDate:
+          ((
+            data["practiceRewardDates"] as Record<string, unknown> | undefined
+          )?.["missions"] as string | undefined) ?? "",
+        missionStreak: parseMissionStreak(data["missionStreak"]),
       };
     }
   } catch (e) {
@@ -710,7 +718,16 @@ export async function getUserLessonStats(uid: string): Promise<{
     lastSeenAssignmentsAt: 0,
     seenAchievementIds: [],
     practiceRewardDates: {},
+    missionsDate: "",
+    missionStreak: { days: 0, last: "" },
   };
+}
+
+function parseMissionStreak(raw: unknown): { days: number; last: string } {
+  const s = raw as { days?: unknown; last?: unknown } | undefined;
+  return typeof s?.days === "number" && typeof s.last === "string"
+    ? { days: s.days, last: s.last }
+    : { days: 0, last: "" };
 }
 
 /** Marks all assignments/word lists/passages up to now as seen, clearing the "new" badge for them. */
