@@ -64,6 +64,17 @@ describe("checkGoal", () => {
   });
 });
 
+it("status matches the rounded numbers shown", () => {
+  // 19.6 wpm and 89.6% show as 20 wpm and 90% -> exceeds
+  const c = checkGoal(
+    [t(19.6, 89.6, 1), t(19.6, 89.6, 2), t(19.6, 89.6, 3)],
+    GRADE_GOALS.G4,
+  );
+  expect(c.wpm).toBe(20);
+  expect(c.acc).toBe(90);
+  expect(c.status).toBe("exceeds");
+});
+
 describe("isGoalTest", () => {
   it("only standard English timed tests", () => {
     expect(isGoalTest({ mode: "time", language: "english" })).toBe(true);

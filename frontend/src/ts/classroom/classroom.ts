@@ -104,6 +104,8 @@ export type StoredUserDoc = {
   /** "teacher" = staff account (see roles.ts) */
   role?: string;
   name?: string;
+  /** full Google name (usernames are cut to 16 characters) */
+  fullName?: string;
   email?: string;
   avatarUrl?: string;
   selectedTitle?: string;

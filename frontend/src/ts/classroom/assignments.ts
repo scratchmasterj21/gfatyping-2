@@ -538,7 +538,7 @@ export async function getClassProgress(
       const best = bestWpm(d);
       const row: StudentProgressRow = {
         uid: d.uid,
-        name: d.name ?? "",
+        name: d.fullName ?? d.name ?? "",
         avatarUrl: d.avatarUrl,
         bestWpm: best?.wpm ?? 0,
         bestAcc: best?.acc ?? 0,
@@ -631,7 +631,7 @@ export async function getStudentSummary(
   const best = bestWpm(data);
   return {
     uid,
-    name: data.name ?? "",
+    name: data.fullName ?? data.name ?? "",
     classId: data.classId,
     bestWpm: best?.wpm ?? 0,
     bestAcc: best?.acc ?? 0,

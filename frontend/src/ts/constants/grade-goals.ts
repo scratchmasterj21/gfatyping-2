@@ -110,8 +110,10 @@ export function checkGoal(tests: GoalTest[], goal: GradeGoal): GoalCheck {
   const sorted = [...tests].sort((a, b) => a.timestamp - b.timestamp);
   const latest = sorted.slice(-GOAL_TEST_COUNT);
   if (latest.length === 0) return { status: "none", tests: 0, wpm: 0, acc: 0 };
-  const wpm = middle(latest.map((t) => t.wpm));
-  const acc = middle(latest.map((t) => t.acc));
+  // whole numbers, so the status always matches the numbers shown
+  // (19.6 wpm shows as 20 and counts as 20)
+  const wpm = Math.round(middle(latest.map((t) => t.wpm)));
+  const acc = Math.round(middle(latest.map((t) => t.acc)));
   const accOk = acc >= goal.acc;
   const status: GoalStatus =
     accOk && wpm >= goal.exceeds
@@ -121,7 +123,9 @@ export function checkGoal(tests: GoalTest[], goal: GradeGoal): GoalCheck {
         : "notYet";
   const check: GoalCheck = { status, tests: latest.length, wpm, acc };
   if (sorted.length > GOAL_TEST_COUNT) {
-    check.startWpm = middle(sorted.slice(0, GOAL_TEST_COUNT).map((t) => t.wpm));
+    check.startWpm = Math.round(
+      middle(sorted.slice(0, GOAL_TEST_COUNT).map((t) => t.wpm)),
+    );
   }
   return check;
 }

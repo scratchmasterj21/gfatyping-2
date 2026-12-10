@@ -14,6 +14,7 @@ import { z, ZodString } from "zod";
 
 import { provisionAccount } from "./account-provisioning";
 import Ape from "./ape";
+import { syncFullName } from "./classroom/full-name";
 import { waitForPresetsReady } from "./collections/presets";
 import { waitForTagsReady } from "./collections/tags";
 import { updateFromServer as updateConfigFromServer } from "./config/remote";
@@ -259,6 +260,9 @@ export async function loadUser(_user: UserType): Promise<void> {
     return;
   }
   startClassAssignmentSync(_user.uid);
+  void syncFullName(_user).catch((e: unknown) => {
+    console.error("Failed to save full name", e);
+  });
   authEvent.dispatch({ type: "snapshotUpdated", data: { isInitial: true } });
 }
 
