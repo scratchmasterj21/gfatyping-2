@@ -14,3 +14,21 @@ export function isTeacherDoc(data: { role?: unknown } | undefined): boolean {
 export function withoutTeachers<T extends { role?: unknown }>(docs: T[]): T[] {
   return docs.filter((d) => !isTeacherDoc(d));
 }
+
+/**
+ * Off the rankings: teachers, and students the admin hid from every
+ * leaderboard (users/{uid}.rankHidden, e.g. not using home row fingers).
+ * rankHidden is admin-only in firestore.rules; it lasts until undone.
+ */
+export function isUnrankedDoc(
+  data: { role?: unknown; rankHidden?: unknown } | undefined,
+): boolean {
+  return isTeacherDoc(data) || data?.rankHidden === true;
+}
+
+/** Drop teachers and hidden students from a ranking. */
+export function withoutUnranked<
+  T extends { role?: unknown; rankHidden?: unknown },
+>(docs: T[]): T[] {
+  return docs.filter((d) => !isUnrankedDoc(d));
+}

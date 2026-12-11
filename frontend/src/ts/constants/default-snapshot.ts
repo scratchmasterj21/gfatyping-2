@@ -73,6 +73,8 @@ export type Snapshot = Omit<
   classId?: string;
   /** "teacher": a staff account - skips student rules, left out of class stats */
   role?: "teacher";
+  /** the admin took this student off every ranking (classroom/roles.ts) */
+  rankHidden?: boolean;
   /** per-day lesson/game activity (see classroom/activity.ts) */
   activityDays?: ActivityDays;
   /** correct words typed ever (the word garden; api/submit-result) */

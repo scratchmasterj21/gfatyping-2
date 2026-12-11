@@ -3,6 +3,7 @@ import { createMemo, createSignal, For, JSXElement, Show } from "solid-js";
 
 import {
   listAllStudents,
+  setRankHidden,
   setStudentClass,
   setTeacherRole,
   Student,
@@ -22,6 +23,7 @@ import {
   showSuccessNotification,
 } from "../../../states/notifications";
 import { showSimpleModal } from "../../../states/simple-modal";
+import { cn } from "../../../utils/cn";
 import { Button } from "../../common/Button";
 import { EmptyState } from "../../common/EmptyState";
 import { Fa } from "../../common/Fa";
@@ -156,6 +158,26 @@ export function StudentsTab(): JSXElement {
       );
     } catch (e) {
       showErrorNotification("Failed to change role", { error: e });
+    } finally {
+      setSavingUid(null);
+    }
+  };
+
+  /** finger placement: take a student off every ranking, or put them back */
+  const toggleRankHidden = async (student: Student): Promise<void> => {
+    if (savingUid() !== null) return;
+    const hide = student.rankHidden !== true;
+    setSavingUid(student.uid);
+    try {
+      await setRankHidden(student.uid, hide);
+      await invalidate();
+      showSuccessNotification(
+        hide
+          ? `${student.name} is off the rankings until you undo it`
+          : `${student.name} is back on the rankings`,
+      );
+    } catch (e) {
+      showErrorNotification("Failed to change rankings", { error: e });
     } finally {
       setSavingUid(null);
     }
@@ -383,6 +405,7 @@ export function StudentsTab(): JSXElement {
                   <th class="p-2">email</th>
                   <th class="p-2">class</th>
                   <th class="p-2">role</th>
+                  <th class="p-2">rankings</th>
                 </tr>
               </thead>
               <tbody>
@@ -459,6 +482,40 @@ export function StudentsTab(): JSXElement {
                         >
                           {student.teacher === true ? "🍎 teacher" : "student"}
                         </button>
+                      </td>
+                      <td class="p-2">
+                        <Show when={student.teacher !== true}>
+                          <button
+                            type="button"
+                            class={cn(
+                              "cursor-pointer rounded-full px-3 py-1 text-xs",
+                              student.rankHidden === true
+                                ? "bg-error font-bold text-bg"
+                                : "bg-sub-alt text-sub hover:text-text",
+                            )}
+                            title={
+                              student.rankHidden === true
+                                ? `Hidden from every leaderboard${
+                                    student.rankHiddenAt !== undefined
+                                      ? ` since ${new Date(student.rankHiddenAt).toLocaleDateString()}`
+                                      : ""
+                                  }. Click to put back.`
+                                : "Hide from every leaderboard (class, grade, school, global) until you undo it, e.g. not using home row fingers"
+                            }
+                            disabled={savingUid() !== null || busy()}
+                            onClick={() => void toggleRankHidden(student)}
+                          >
+                            <Fa
+                              icon={
+                                student.rankHidden === true
+                                  ? "fa-eye-slash"
+                                  : "fa-trophy"
+                              }
+                              class="mr-1"
+                            />
+                            {student.rankHidden === true ? "hidden" : "shown"}
+                          </button>
+                        </Show>
                       </td>
                     </tr>
                   )}

@@ -15,7 +15,7 @@ import {
 
 import { gradeOf } from "../constants/classes";
 import { getDb, getIdToken } from "../firebase";
-import { isTeacherDoc, withoutTeachers } from "./roles";
+import { isTeacherDoc, isUnrankedDoc, withoutUnranked } from "./roles";
 import {
   isRaceStatMetric,
   RACE_STAT_BOARDS,
@@ -33,6 +33,9 @@ export type Student = {
   graduated?: boolean;
   /** a teacher account (see roles.ts) */
   teacher?: boolean;
+  /** hidden from every ranking by the admin (see roles.ts) */
+  rankHidden?: boolean;
+  rankHiddenAt?: number;
   /** the last new-school-year move, so it can be undone */
   rollover?: StudentRollover;
 };
@@ -103,6 +106,9 @@ export type StoredUserDoc = {
   uid?: string;
   /** "teacher" = staff account (see roles.ts) */
   role?: string;
+  /** admin hid the student from every ranking (see roles.ts) */
+  rankHidden?: boolean;
+  rankHiddenAt?: number;
   name?: string;
   /** full Google name (usernames are cut to 16 characters) */
   fullName?: string;
@@ -164,6 +170,9 @@ function toStudent(userDoc: StudentDoc): Student {
     classId: userDoc.classId ?? undefined,
     ...(userDoc.graduated === true ? { graduated: true } : {}),
     ...(isTeacherDoc(userDoc) ? { teacher: true } : {}),
+    ...(userDoc.rankHidden === true
+      ? { rankHidden: true, rankHiddenAt: userDoc.rankHiddenAt }
+      : {}),
     ...(userDoc.rollover !== undefined ? { rollover: userDoc.rollover } : {}),
   };
 }
@@ -189,6 +198,20 @@ export async function setTeacherRole(
   await setDoc(
     doc(usersCol(), uid),
     { role: teacher ? "teacher" : deleteField() },
+    { merge: true },
+  );
+}
+
+/** Admin only: take a student off every ranking (or put them back). */
+export async function setRankHidden(
+  uid: string,
+  hidden: boolean,
+): Promise<void> {
+  await setDoc(
+    doc(usersCol(), uid),
+    hidden
+      ? { rankHidden: true, rankHiddenAt: Date.now() }
+      : { rankHidden: deleteField(), rankHiddenAt: deleteField() },
     { merge: true },
   );
 }
@@ -272,7 +295,7 @@ export async function getClassroomLeaderboard(options: {
     const snap = await getDocs(
       query(usersCol(), where("classId", "==", options.classId)),
     );
-    students = withoutTeachers(
+    students = withoutUnranked(
       snap.docs.map((d) => {
         const data = d.data() as StoredUserDoc;
         return { ...data, uid: data.uid ?? d.id };
@@ -281,7 +304,7 @@ export async function getClassroomLeaderboard(options: {
   } else {
     // Grade / school scope: need all assigned users
     const docs = await fetchUserDocs();
-    students = withoutTeachers(docs).filter(
+    students = withoutUnranked(docs).filter(
       (d) => typeof d.classId === "string" && d.classId !== "",
     );
     if (options.scope === "grade" && options.grade !== undefined) {
@@ -488,7 +511,7 @@ export async function getLessonStarsLeaderboard(
     query(usersCol(), where("classId", "==", classId)),
   );
   return snap.docs
-    .filter((d) => !isTeacherDoc(d.data() as StoredUserDoc))
+    .filter((d) => !isUnrankedDoc(d.data() as StoredUserDoc))
     .map((d) => {
       const data = d.data() as StoredUserDoc;
       return {
@@ -565,7 +588,7 @@ export async function getGameScoresLeaderboard(options: {
     const snap = await getDocs(
       query(usersCol(), where("classId", "==", options.classId)),
     );
-    students = withoutTeachers(
+    students = withoutUnranked(
       snap.docs.map((d) => {
         const data = d.data() as StoredUserDoc;
         return { ...data, uid: data.uid ?? d.id };
@@ -573,7 +596,7 @@ export async function getGameScoresLeaderboard(options: {
     );
   } else {
     const docs = await fetchUserDocs();
-    students = withoutTeachers(docs).filter(
+    students = withoutUnranked(docs).filter(
       (d) => typeof d.classId === "string" && d.classId !== "",
     );
     if (options.scope === "grade" && options.grade !== undefined) {

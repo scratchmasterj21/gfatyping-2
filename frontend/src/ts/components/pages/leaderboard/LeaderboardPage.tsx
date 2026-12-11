@@ -32,6 +32,7 @@ import {
 } from "../../../states/leaderboard-selection";
 import { abbreviateNumber } from "../../../utils/numbers";
 import AsyncContent from "../../common/AsyncContent";
+import { Fa } from "../../common/Fa";
 import { LoadingCircle } from "../../common/LoadingCircle";
 import { Page } from "../../common/Page";
 import { GameScoresSection } from "./GameScoresSection";
@@ -291,6 +292,16 @@ export function LeaderboardPage(): JSXElement {
                 setSelection((old) => ({ ...old, previous: !old.previous }))
               }
             />
+
+            <Show when={getSnapshot()?.rankHidden === true}>
+              <div class="flex items-center gap-3 rounded-lg bg-sub-alt p-4 text-text">
+                <Fa icon="fa-hand-paper" class="text-2xl text-main" />
+                <span>
+                  Use your home row fingers to get back on the leaderboard! Ask
+                  your teacher when you are ready.
+                </span>
+              </div>
+            </Show>
 
             <Show when={isGamesMetric()}>
               <GameScoresSection

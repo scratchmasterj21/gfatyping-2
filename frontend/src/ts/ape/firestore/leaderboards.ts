@@ -25,23 +25,30 @@ export function leaderboardKey(
   return `${mode}_${mode2}_${language}`;
 }
 
-const TEACHER_CACHE_MS = 5 * 60 * 1000;
-let teacherCache: { at: number; uids: Promise<Set<string>> } | undefined;
+const UNRANKED_CACHE_MS = 5 * 60 * 1000;
+let unrankedCache: { at: number; uids: Promise<Set<string>> } | undefined;
 
-/** Teachers never show on the rankings (cached 5 min, one small query). */
-async function teacherUids(): Promise<Set<string>> {
-  if (teacherCache && Date.now() - teacherCache.at < TEACHER_CACHE_MS) {
-    return teacherCache.uids;
+/**
+ * Teachers and students the admin hid (users.rankHidden) never show on the
+ * rankings (cached 5 min, two small queries).
+ */
+async function unrankedUids(): Promise<Set<string>> {
+  if (unrankedCache && Date.now() - unrankedCache.at < UNRANKED_CACHE_MS) {
+    return unrankedCache.uids;
   }
-  const uids = getDocs(
-    query(collection(db(), "users"), where("role", "==", "teacher")),
-  )
-    .then((snap) => new Set(snap.docs.map((d) => d.id)))
+  const users = collection(db(), "users");
+  const uids = Promise.all([
+    getDocs(query(users, where("role", "==", "teacher"))),
+    getDocs(query(users, where("rankHidden", "==", true))),
+  ])
+    .then(
+      (snaps) => new Set(snaps.flatMap((snap) => snap.docs.map((d) => d.id))),
+    )
     .catch(() => {
-      teacherCache = undefined;
+      unrankedCache = undefined;
       return new Set<string>();
     });
-  teacherCache = { at: Date.now(), uids };
+  unrankedCache = { at: Date.now(), uids };
   return uids;
 }
 
@@ -233,13 +240,13 @@ export async function incrementWeeklyXp(
 async function getSortedSpeedEntries(
   col: CollectionReference,
 ): Promise<StoredEntry[]> {
-  const [snap, teachers] = await Promise.all([
+  const [snap, unranked] = await Promise.all([
     getDocs(query(col, orderBy("wpm", "desc"))),
-    teacherUids(),
+    unrankedUids(),
   ]);
   return snap.docs
     .map((d) => d.data() as StoredEntry)
-    .filter((e) => !teachers.has(e.uid))
+    .filter((e) => !unranked.has(e.uid))
     .sort(
       (a, b) =>
         b.wpm - a.wpm ||
@@ -251,13 +258,13 @@ async function getSortedSpeedEntries(
 async function getSortedWeeklyEntries(
   col: CollectionReference,
 ): Promise<WeeklyStoredEntry[]> {
-  const [snap, teachers] = await Promise.all([
+  const [snap, unranked] = await Promise.all([
     getDocs(query(col, orderBy("totalXp", "desc"))),
-    teacherUids(),
+    unrankedUids(),
   ]);
   return snap.docs
     .map((d) => d.data() as WeeklyStoredEntry)
-    .filter((e) => !teachers.has(e.uid))
+    .filter((e) => !unranked.has(e.uid))
     .sort(
       (a, b) =>
         b.totalXp - a.totalXp ||

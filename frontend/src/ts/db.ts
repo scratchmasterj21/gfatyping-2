@@ -137,6 +137,10 @@ export async function initSnapshot(): Promise<Snapshot | false> {
       (userData as { role?: unknown }).role === "teacher"
         ? "teacher"
         : undefined;
+    snap.rankHidden =
+      (userData as { rankHidden?: unknown }).rankHidden === true
+        ? true
+        : undefined;
     snap.raceWins = (userData as { raceWins?: number }).raceWins ?? 0;
     snap.typedWords = (userData as { typedWords?: number }).typedWords ?? 0;
     snap.championWins =

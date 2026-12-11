@@ -298,13 +298,20 @@ async function saveWeeklyQuest(
   }
   const db = getAdminApp().firestore();
   const user = (await db.collection("users").doc(uid).get()).data() as
-    | { classId?: unknown; role?: unknown; name?: unknown; graduated?: unknown }
+    | {
+        classId?: unknown;
+        role?: unknown;
+        rankHidden?: unknown;
+        name?: unknown;
+        graduated?: unknown;
+      }
     | undefined;
   const classId = user?.classId;
   if (
     typeof classId !== "string" ||
     classId === "" ||
     user?.role === "teacher" ||
+    user?.rankHidden === true ||
     user?.graduated === true
   ) {
     res.status(200).json({ ok: true, counted: false });
@@ -390,13 +397,20 @@ async function saveDailyBest(
   }
   const db = getAdminApp().firestore();
   const user = (await db.collection("users").doc(uid).get()).data() as
-    | { classId?: unknown; role?: unknown; name?: unknown; graduated?: unknown }
+    | {
+        classId?: unknown;
+        role?: unknown;
+        rankHidden?: unknown;
+        name?: unknown;
+        graduated?: unknown;
+      }
     | undefined;
   const classId = user?.classId;
   if (
     typeof classId !== "string" ||
     classId === "" ||
     user?.role === "teacher" ||
+    user?.rankHidden === true ||
     user?.graduated === true
   ) {
     res.status(200).json({ ok: true, counted: false });

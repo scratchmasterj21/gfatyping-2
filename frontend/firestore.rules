@@ -65,7 +65,9 @@ service cloud.firestore {
         'shipPets', 'digGems', 'claimedCollections',
         'championWins', 'lastChampionAt',
         // "teacher" accounts skip the student rules - admin sets it
-        'role'
+        'role',
+        // teacher took the student off the rankings (finger placement)
+        'rankHidden', 'rankHiddenAt'
       ];
     }
 

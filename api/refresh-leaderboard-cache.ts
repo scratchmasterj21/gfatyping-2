@@ -85,6 +85,8 @@ type StoredUserDoc = {
   uid?: string;
   /** "teacher" accounts are left out of every board (see classroom/roles.ts) */
   role?: string;
+  /** admin hid the student from every board (classroom/roles.ts) */
+  rankHidden?: boolean;
   name?: string;
   avatarUrl?: string;
   selectedTitle?: string;
@@ -394,7 +396,11 @@ function rankClassPairs(
         totalStars,
         avgStars: members.length > 0 ? totalStars / members.length : 0,
         ...weekTotals(members, dates),
-        improved: mostImproved(members, dates),
+        // hidden students still count for their class, not the name list
+        improved: mostImproved(
+          members.filter((m) => m.rankHidden !== true),
+          dates,
+        ),
       };
     })
     .sort(
@@ -542,6 +548,8 @@ export default async function handler(
     return;
   }
 
+  // the admin took them off the rankings (classroom/roles.ts)
+  students = students.filter((d) => d.rankHidden !== true);
   if (scope === "grade") {
     students = students.filter((d) => gradeOf(d.classId as string) === grade);
   }
