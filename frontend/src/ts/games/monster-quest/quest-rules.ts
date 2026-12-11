@@ -1562,6 +1562,11 @@ export type HeroInput = {
   target?: number;
   power: number;
   timeout?: boolean;
+  /**
+   * Rally: words the waiting players typed during this turn (uid -> count,
+   * saved with the turn so every screen agrees). See rallySpirit.
+   */
+  rally?: Record<string, number>;
 };
 
 export type GuardInput = {
@@ -1810,6 +1815,8 @@ export type HeroStats = {
   healed: number;
   guards: number;
   crits: number;
+  /** rallies finished while friends took their turns */
+  rallies?: number;
 };
 
 export type QuestState = {
@@ -2183,6 +2190,52 @@ function pickWords(rng: () => number, words: string[], count: number): string {
     if (!out.includes(w) || tries >= count * 5) out.push(w);
   }
   return out.join(" ");
+}
+
+// ---------------------------------------------------------------- rally
+
+/**
+ * Rally: while another player's hero takes its turn, everyone else can type
+ * RALLY_WORDS short words (the room's own word level - there's no easier
+ * pick). Finishing them adds one point to Team Spirit; nobody can add more
+ * than that per turn, so fast typers can't fill the bar alone and slow
+ * typers have the whole turn to do their part. Not rallying costs nothing.
+ */
+export const RALLY_WORDS = 3;
+
+/** My rally words for input slot n (the same on every screen). */
+export function rallyWords(
+  seed: number,
+  n: number,
+  uid: string,
+  d: QuestDifficulty,
+): string[] {
+  let h = 0;
+  for (const c of uid) h = (Math.imul(h, 31) + c.charCodeAt(0)) | 0;
+  return pickWords(
+    keyRng(seed, n * 977 + 13 + (h & 0xffff)),
+    d.words,
+    RALLY_WORDS,
+  )
+    .split(" ")
+    .slice(0, RALLY_WORDS);
+}
+
+/** Players who finished their rally during `hero`'s turn add Team Spirit. */
+function rallySpirit(
+  s: QuestState,
+  hero: HeroState,
+  rally: Record<string, number> | undefined,
+): void {
+  if (rally === undefined) return;
+  for (const h of s.heroes) {
+    // any other player in the party, even one whose hero is knocked out
+    if (h.uid === null || h.uid === hero.uid) continue;
+    if ((rally[h.uid] ?? 0) < RALLY_WORDS) continue;
+    s.spirit += 1;
+    const st = s.stats[h.slot] as HeroStats;
+    st.rallies = (st.rallies ?? 0) + 1;
+  }
 }
 
 function heroMoveWords(
@@ -3863,6 +3916,7 @@ export function runQuest(setup: QuestSetup, inputs: QuestInput[]): QuestState {
           given.kind === "hero"
             ? given
             : { kind: "hero", action: "attack", power: TIMEOUT_POWER };
+        if (given.kind === "hero") rallySpirit(s, hero, given.rally);
         if (input.timeout === true) {
           hero.timeouts++;
           if (hero.timeouts >= AWAY_AFTER && playerCount > 1) hero.away = true;
@@ -4297,6 +4351,7 @@ export function questAwards(
     award("💖", "Best healer", (st) => st.healed),
     award("🛡️", "Perfect guard", (st) => st.guards),
     award("⭐", "Critical hits", (st) => st.crits),
+    award("📣", "Top cheerleader (rallies)", (st) => st.rallies ?? 0),
   ].filter((a): a is QuestAward => a !== null);
 }
 

@@ -64,6 +64,7 @@ import {
   syncQuestClock,
   writeGuard,
   writeHeroInput,
+  writeRally,
   writeVote,
 } from "./quest-multiplayer";
 import {
@@ -311,6 +312,13 @@ export function MonsterQuestModal(props: {
     if (code !== undefined) {
       void writeHeroInput(code, p.n, input).catch(() => undefined);
     }
+  };
+
+  /** online: rally words typed during a friend's turn */
+  const onRally = (n: number, count: number): void => {
+    const code = roomCode();
+    if (code === undefined) return;
+    void writeRally(code, n, count).catch(() => undefined);
   };
 
   const onGuard = (): void => {
@@ -1108,6 +1116,7 @@ export function MonsterQuestModal(props: {
                     onVote={onVote}
                     onTyped={onTyped}
                     openVotes={liveVotes()}
+                    {...(mode() === "solo" ? {} : { onRally })}
                     onFinished={finish}
                   />
                 )}

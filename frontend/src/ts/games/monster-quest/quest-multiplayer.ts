@@ -25,6 +25,7 @@ import {
   HeroSetup,
   PARTY_SIZE,
   QuestInput,
+  RALLY_WORDS,
   START_PAUSE_MS,
   TIMEOUT_POWER,
 } from "./quest-rules";
@@ -235,10 +236,46 @@ export async function writeHeroInput(
     path(code, `/inputs/${n}`),
     (cur: StoredInput | null) => {
       if (cur?.closed === true) return;
-      return { ...input, closed: true, at: questNow() };
+      // keep the rally words friends typed during this turn
+      const rally = cur?.kind === "hero" ? cur.rally : undefined;
+      return {
+        ...input,
+        ...(rally === undefined ? {} : { rally }),
+        closed: true,
+        at: questNow(),
+      };
     },
     // only show a move once the database has accepted it
     { applyLocally: false },
+  );
+}
+
+/**
+ * Rally: I typed `count` of my rally words during someone else's turn
+ * (slot n). Saved on the open slot, so it's locked in with their move and
+ * ignored once the turn has closed.
+ */
+export async function writeRally(
+  code: string,
+  n: number,
+  count: number,
+): Promise<void> {
+  const user = getAuthenticatedUser();
+  if (user === null) return;
+  await runTransaction(
+    path(code, `/inputs/${n}`),
+    (cur: StoredInput | null) => {
+      if (cur?.closed === true) return;
+      if (cur !== null && cur.kind !== "hero") return;
+      const rally = { ...(cur?.rally ?? {}) };
+      if ((rally[user.uid] ?? 0) >= count) return;
+      rally[user.uid] = Math.min(RALLY_WORDS, count);
+      // an open slot is the hero's turn: the hero's own move replaces the rest
+      return {
+        ...(cur ?? { kind: "hero", action: "attack", power: 0 }),
+        rally,
+      };
+    },
   );
 }
 
@@ -330,11 +367,13 @@ export async function closeTimedOut(
         };
       }
       if (kind === "hero") {
+        const rally = cur?.kind === "hero" ? cur.rally : undefined;
         return {
           kind: "hero",
           action: "attack",
           power: TIMEOUT_POWER,
           timeout: true,
+          ...(rally === undefined ? {} : { rally }),
           closed: true,
           at: questNow(),
         };

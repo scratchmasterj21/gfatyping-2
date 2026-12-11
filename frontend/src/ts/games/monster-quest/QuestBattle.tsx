@@ -42,6 +42,8 @@ import {
   QuestEvent,
   QuestSetup,
   QuestState,
+  RALLY_WORDS,
+  rallyWords,
   typingPower,
   monsterWord,
   ULTIMATES,
@@ -173,6 +175,8 @@ export function QuestBattle(props: {
   onTyped?: (t: { chars: number; ms: number; errors: number }) => void;
   /** votes so far on the open vote (online), uid -> option id */
   openVotes?: Record<string, string>;
+  /** online: I typed `count` rally words during someone else's turn (slot n) */
+  onRally?: (n: number, count: number) => void;
   /** the quest is over and the last move has been shown */
   onFinished: () => void;
 }): JSXElement {
@@ -851,6 +855,39 @@ export function QuestBattle(props: {
     if (p === null || p.kind !== "hero" || !caughtUp()) return null;
     return p.uid === props.myUid && submitted() !== p.n ? p : null;
   };
+  /**
+   * Rally: someone else's hero is taking its turn (online) - I can type
+   * my rally words for a point of Team Spirit.
+   */
+  const [rallyDone, setRallyDone] = createSignal<{ n: number; count: number }>({
+    n: -1,
+    count: 0,
+  });
+  const myRally = (): {
+    n: number;
+    words: string[];
+    count: number;
+    who: string;
+  } | null => {
+    const p = props.state.pending;
+    if (props.onRally === undefined || props.state.over) return null;
+    if (p === null || p.kind !== "hero" || !caughtUp()) return null;
+    if (p.uid === props.myUid) return null;
+    if (!party().some((h) => h.uid === props.myUid)) return null;
+    const done = rallyDone();
+    return {
+      n: p.n,
+      words: rallyWords(
+        props.setup.seed,
+        p.n,
+        props.myUid,
+        props.setup.difficulty,
+      ),
+      count: done.n === p.n ? done.count : 0,
+      who: heroName(p.slot),
+    };
+  };
+
   /** words I have to type right now (guard / chest / trap) */
   const myGuard = (): {
     n: number;
@@ -1229,6 +1266,36 @@ export function QuestBattle(props: {
       const hit = vote.options.find((o) => o.word === normalize(raw));
       typeChoice(raw, vote.options, noop);
       if (hit !== undefined) castVote(hit.id);
+      return;
+    }
+    const rally = myRally();
+    if (rally !== null) {
+      const target = rally.words[rally.count];
+      if (target === undefined) {
+        clearInput();
+        return;
+      }
+      if (value === target) {
+        record(target);
+        const count = rally.count + 1;
+        setRallyDone({ n: rally.n, count });
+        clearInput();
+        props.onRally?.(rally.n, count);
+        if (count >= RALLY_WORDS) {
+          sfx.great();
+          popup(heroId(myGuardSlot()), "📣 Rally! +1 ⭐", "heal");
+        } else {
+          sfx.pop();
+        }
+        return;
+      }
+      const ok = target.startsWith(value);
+      if (!ok && !wrong()) {
+        errors++;
+        sfx.oops();
+      }
+      setWrong(!ok);
+      setTyped(raw);
       return;
     }
     if (myHero() === null) {
@@ -1725,10 +1792,52 @@ export function QuestBattle(props: {
                           .join(" · ")}
                       </div>
                     </Show>
-                    <Show when={waitingOn()}>
-                      {(who) => (
-                        <div class="text-sm text-game-grey">
-                          ⏳ Waiting for {who()}…
+                    <Show
+                      when={myRally()}
+                      fallback={
+                        <Show when={waitingOn()}>
+                          {(who) => (
+                            <div class="text-sm text-game-grey">
+                              ⏳ Waiting for {who()}…
+                            </div>
+                          )}
+                        </Show>
+                      }
+                    >
+                      {(r) => (
+                        <div class="mt-1 grid gap-1">
+                          <div class="text-sm font-bold text-game-yellow">
+                            <Show
+                              when={r().count >= RALLY_WORDS}
+                              fallback={
+                                <>
+                                  📣 Rally for {r().who}! Type {RALLY_WORDS}{" "}
+                                  words for +1 ⭐ Team Spirit
+                                </>
+                              }
+                            >
+                              ✅ Rally done! +1 ⭐ Team Spirit when {r().who}{" "}
+                              moves
+                            </Show>
+                          </div>
+                          <div class="flex flex-wrap gap-1.5">
+                            <For each={r().words}>
+                              {(w, i) => (
+                                <span
+                                  class={cn(
+                                    "rounded-md px-2 py-0.5 font-mono text-base font-bold",
+                                    i() < r().count
+                                      ? "bg-game-green text-game-ink line-through"
+                                      : i() === r().count
+                                        ? "bg-game-yellow text-game-ink"
+                                        : "bg-game-cream/20 text-game-cream",
+                                  )}
+                                >
+                                  {w}
+                                </span>
+                              )}
+                            </For>
+                          </div>
                         </div>
                       )}
                     </Show>
@@ -1959,6 +2068,7 @@ export function QuestBattle(props: {
           waiting={
             myHero() === null &&
             myGuard() === null &&
+            (myRally()?.count ?? RALLY_WORDS) >= RALLY_WORDS &&
             (myVote() === null || voted() !== undefined)
           }
           placeholder={
@@ -1972,7 +2082,9 @@ export function QuestBattle(props: {
                     ? "type the words"
                     : myHero() !== null
                       ? "type a move or name"
-                      : "wait for your turn"
+                      : (myRally()?.count ?? RALLY_WORDS) < RALLY_WORDS
+                        ? "type to rally!"
+                        : "wait for your turn"
           }
           ref={(el) => (inputEl = el)}
         />

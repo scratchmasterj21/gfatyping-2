@@ -311,7 +311,12 @@
         "inputs": {
           "$n": {
             ".write": "auth != null && auth.token.email != null && auth.token.email.matches(/.*@felice[.]ed[.]jp$/) && root.child('questRooms').child($code).child('status').val() == 'playing' && root.child('questRooms').child($code).child('players').child(auth.uid).exists() && !data.child('closed').exists()",
-            ".validate": "newData.child('kind').val() == 'hero' || newData.child('kind').val() == 'guard' || newData.child('kind').val() == 'vote'"
+            ".validate": "newData.child('kind').val() == 'hero' || newData.child('kind').val() == 'guard' || newData.child('kind').val() == 'vote'",
+            "rally": {
+              "$uid": {
+                ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 3"
+              }
+            }
           }
         },
         "status": {
