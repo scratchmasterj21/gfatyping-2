@@ -25,7 +25,7 @@ import { buildReportComment } from "./report-comment";
 /**
  * Printable progress reports (A4 portrait) for parents and teachers.
  * Student report: an overview page (grade goal first, then lessons and
- * certificate level, practice this period, keys to practise and automatic
+ * certificate level, practice this period, keys to practice and automatic
  * "doing well / next steps" comments) plus a lesson-by-lesson page. The class report
  * adds a summary page of the whole class in front.
  */
@@ -532,7 +532,7 @@ function addOverviewPage(
   y = Math.max(leftEnd, rightEnd) + 4;
 
   // 4. keys
-  y = sectionTitle(doc, y, "Keys to practise");
+  y = sectionTitle(doc, y, "Keys to practice");
   const keys = Object.entries(row.weakKeys)
     .sort((a, b) => b[1] - a[1])
     .slice(0, 6)
@@ -574,7 +574,7 @@ function addLessonPage(
   doc.setFontSize(9.5);
   setColor(doc, MUTED);
   doc.text(
-    `${attempted.length} lessons practised  |  ${lessonDetails.filter((l) => l.completed).length} passed  |  ${notStarted.length} not started yet  |  best speed ${row.bestWpm > 0 ? `${Math.round(row.bestWpm)} wpm` : "-"}`,
+    `${attempted.length} lessons practiced  |  ${lessonDetails.filter((l) => l.completed).length} passed  |  ${notStarted.length} not started yet  |  best speed ${row.bestWpm > 0 ? `${Math.round(row.bestWpm)} wpm` : "-"}`,
     M,
     44,
   );
@@ -590,7 +590,7 @@ function addLessonPage(
         "Best accuracy",
         "Tries",
         "Time",
-        "Last practised",
+        "Last practiced",
       ],
     ],
     body:
@@ -607,7 +607,7 @@ function addLessonPage(
         : [
             [
               {
-                content: "No lessons practised yet.",
+                content: "No lessons practiced yet.",
                 colSpan: 7,
                 styles: { halign: "center", textColor: MUTED },
               },
